@@ -695,9 +695,10 @@ import {
 import { checkListings, type Write } from "./check.ts";
 import { coverageScope, saveCoverage } from "./coverage.ts";
 import { type TranslatedCheck, translatedDrop } from "./images.ts";
-import type { Pics } from "./pics.ts";
+import type { ImageReview, Pics } from "./pics.ts";
 import { estimateNeeds, freightOf, pricingProblems, quote, reprice, settingsOf, usableWeights } from "./pricing.ts";
 import { productOf } from "./ready.ts";
+import { reviewedImagesScope } from "./reviewed-images.ts";
 import { ListingId, type ListingRow, type OfferLike, type ShopSettingsRow } from "./row.ts";
 import { templateParams } from "./template-pricing.ts";
 
@@ -1387,6 +1388,36 @@ test("译图检查：象寄改了商品上的字、还有简体字、转错的�
 		translatedDrop(c({ text: ["易幹"], wrong: ["易幹 → 易乾"], productText: ["浴水 → 重画"] })),
 		"象寄改了商品上印的字：浴水 → 重画；译图有转错的字：易幹 → 易乾",
 	);
+});
+
+test("ni1206 新商品使用已审无角标首图，排除旧自动生成图", () => {
+	const settings = settingsOf(shopRow);
+	const variants = colors();
+	variants.tiers[0]!.options[0]!.image = null;
+	const original = ready({ variants });
+	assert.ok(productOf(original, settings).product);
+	const from = "https://example.com/cover.jpg";
+	const draft = { ...original, shop: "ni1206", offer: { ...original.offer!, image: from, images: [from] } };
+	assert.match(productOf(draft, settings).problems.join(), /无店铺角标同款图/);
+	const scope = reviewedImagesScope(draft);
+	const sha = "a".repeat(64);
+	const mainPic = (provider: ImageReview["provider"], final: string) => ({
+		...pic(provider, from),
+		sha,
+		final,
+		review: { provider, sourceSha256: sha, processedSha256: final, path: null, scope, at: "", evidence: "实看主图" },
+	});
+	const answer = mainPic("ni1206-answer", "b".repeat(64));
+	const oldCover = mainPic("ni1206-cover", "c".repeat(64));
+	const cleanCover = mainPic("clean-original", sha);
+	const editedCover = mainPic("openai-image", "d".repeat(64));
+	const reviewed = (main: Pics["main"]) => productOf({ ...draft, images: { imageMode: "reviewed", main, detail: [], options: [] } }, settings);
+	const legacy = /须换掉旧小狗角标图并移除自动生成的下单问答图/;
+	assert.match(reviewed([oldCover]).problems.join(), legacy);
+	assert.match(reviewed([cleanCover, answer]).problems.join(), legacy);
+	assert.ok(reviewed([cleanCover]).product);
+	assert.ok(reviewed([editedCover]).product);
+	assert.deepEqual(reviewed([cleanCover, editedCover]).product?.images, ["clean-original", "openai-image"]);
 });
 
 test("组商品：太长的详情图（宽高比 < 0.5）不用，后面的补上", () => {

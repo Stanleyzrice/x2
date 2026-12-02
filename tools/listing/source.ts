@@ -45,6 +45,7 @@ import {
 	sourceSelectionParams,
 	sourceUpdateParams,
 } from "./source-data.ts";
+import { sourceListingPreview } from "./source-preview.ts";
 import { type SourcePromptSnapshot, sourcePrompt, sourcePromptSnapshotSchema } from "./source-prompt.ts";
 import { textProblems } from "./text.ts";
 import { specsOf } from "./variants.ts";
@@ -275,7 +276,11 @@ function issues(row: ListingRow, settings: Settings, sourceId?: string): string[
 	const problems = [...ready.problems, ...textProblems(row.title ?? "", row.description ?? "")];
 	const coverage = ready.product && coverageBlock(row, ready.product);
 	if (coverage) problems.push(coverage);
-	if (ready.product && !row.source_product_id && !listingAuditCurrent(row.audit, ready.product, row.images.imageMode))
+	if (
+		ready.product &&
+		(!row.source_product_id || row.images.imageMode === "reviewed" || row.images.imageMode === "processed") &&
+		!listingAuditCurrent(row.audit, ready.product, row.images.imageMode)
+	)
 		problems.push("现有商品稿尚未完成发布前审阅");
 	return [...new Set(problems)];
 }
@@ -338,7 +343,8 @@ async function prepareSources(sql: Sql, input: z.output<typeof sourceSelectionPa
 			if (row.listed_at || row.product_id || pending || source.snapshot.errors.length) continue;
 			// 已有稿件不改成另一种流程，不重做已完成的人工资料或图片。
 			if (String(row.source_product_id ?? "") !== String(source.id)) continue;
-			await make(sql, String(row.id), () => {});
+			if (productOf(row, before.settings).info) continue;
+			await make(sql, String(row.id), () => {}, { prepareOnly: row.shop === "ni1206" && row.images.imageMode !== "reviewed" });
 		} catch (error) {
 			problems.push({ id: String(source.id), problems: [(error as Error).message] });
 		}
@@ -348,12 +354,31 @@ async function prepareSources(sql: Sql, input: z.output<typeof sourceSelectionPa
 		input,
 		before.sources.map((s) => String(s.id)),
 	);
-	const items = after.sources.map((s) => {
-		const item = itemOf(s, after),
-			failed = problems.find((p) => p.id === item.id);
-		return failed ? { ...item, status: "needs-input" as const, problems: [...new Set([...item.problems, ...failed.problems])] } : item;
-	});
-	return { items, problems: items.filter((i) => i.problems.length).map((i) => ({ id: i.id, problems: i.problems })) };
+	const items = await Promise.all(
+		after.sources.map(async (source) => {
+			const item = await publishItem(sql, after, source);
+			const failed = problems.find((p) => p.id === item.id);
+			return failed ? { ...item, status: "needs-input" as const, problems: [...new Set([...item.problems, ...failed.problems])] } : item;
+		}),
+	);
+	return {
+		items,
+		problems: items.filter((i) => i.problems.length).map((i) => ({ id: i.id, problems: i.problems })),
+		previews: after.sources.flatMap((source, i) => {
+			const item = items[i]!;
+			if (item.status === "listed" || item.status === "unknown") return [];
+			const row = after.listings.get(item.id);
+			return [
+				sourceListingPreview(
+					item.id,
+					source.snapshot,
+					row,
+					after.settings,
+					item.status === "ready" && row ? (publicationHash(row, after.settings) ?? null) : null,
+				),
+			];
+		}),
+	};
 }
 
 async function sources(sql: Sql, input: z.output<typeof sourceListParams>) {
@@ -505,6 +530,7 @@ async function update(sql: Sql, input: z.output<typeof sourceUpdateParams>) {
 		Object.assign(columns, {
 			category_path: sql.json(fields.categoryPath),
 			category_id: fields.categoryPath.at(-1),
+			category_name: null,
 			days_to_ship: fields.daysToShip ?? null,
 		});
 	if (attributeChanges) {
@@ -586,19 +612,26 @@ async function saveSourceImageChoices(sql: Sql, p: z.output<typeof sourceImageIm
 	return importReviewedImages(sql, reviewedImagesParams.parse({ id: row.id, manifest }));
 }
 
-async function publishPreview(sql: Sql, input: z.output<typeof sourceSelectionParams>) {
+async function publishItem(sql: Sql, ctx: Context, source: SourceRow): Promise<SourceItem> {
+	const item = itemOf(source, ctx);
+	if (item.status !== "ready") return item;
+	const row = ctx.listings.get(item.id)!;
+	if (row.product_id) return item;
+	const { info } = productOf(row, ctx.settings);
+	const problem = info && (await imageLanguageBlock(sql, row.shop, `商品稿 #${row.id}`, info));
+	return problem ? { ...item, status: "needs-input", problems: [...item.problems, problem] } : item;
+}
+
+const sourcePublishPreviewParams = sourceSelectionParams.extend({
+	previewHash: z
+		.string()
+		.regex(/^[a-f\d]{64}$/)
+		.optional(),
+});
+
+async function publishPreview(sql: Sql, input: z.output<typeof sourcePublishPreviewParams>) {
 	const ctx = await context(sql, input, input.sourceIds);
-	const items = await Promise.all(
-		ctx.sources.map(async (source) => {
-			const item = itemOf(source, ctx);
-			if (item.status !== "ready") return item;
-			const row = ctx.listings.get(item.id)!;
-			if (row.product_id) return item; // 上架关卡现读站点实际图片。
-			const { info } = productOf(row, ctx.settings);
-			const problem = info && (await imageLanguageBlock(sql, row.shop, `商品稿 #${row.id}`, info));
-			return problem ? { ...item, status: "needs-input" as const, problems: [...item.problems, problem] } : item;
-		}),
-	);
+	const items = await Promise.all(ctx.sources.map((source) => publishItem(sql, ctx, source)));
 	const prepared = { items };
 	const products = prepared.items
 		.filter((i) => i.status === "ready")
@@ -606,6 +639,8 @@ async function publishPreview(sql: Sql, input: z.output<typeof sourceSelectionPa
 			const row = ctx.listings.get(i.id)!;
 			return { sourceId: SourceId.parse(i.id), listingId: String(row.id), hash: publicationHash(row, ctx.settings)! };
 		});
+	if (input.previewHash && (ctx.sources.length !== 1 || products.length !== 1 || products[0]!.hash !== input.previewHash))
+		throw new Usage("商品资料或上架条件已变化，请重新转换并预览");
 	// 已建但未上架的稿仍有productOf hash；必须保留与现有publishPlan相同的当前稿。
 	if (!products.length)
 		throw new Usage(
@@ -631,7 +666,7 @@ async function publishPreview(sql: Sql, input: z.output<typeof sourceSelectionPa
 	await sql`insert into listing_source_requests (request_id, shop, source_ids, products) values (${requestId}, ${ctx.shop}, ${sql.json(sourceIds)}, ${sql.json(products)}) on conflict (request_id) do nothing`;
 	return {
 		params: { shop: input.shop, ...(input.targetShop ? { targetShop: input.targetShop } : {}), requestId, sourceIds, products },
-		display: `${ctx.shop}：上架 ${products.length} 件原文原图商品；${prepared.items.length - products.length} 件留在备选区`,
+		display: `${ctx.shop}：上架 ${products.length} 件商品；${prepared.items.length - products.length} 件留在备选区`,
 		trialRequired: false,
 		items: prepared.items,
 	};
@@ -775,11 +810,11 @@ export function sourceTools(plan: PublishPlan) {
 		),
 		"source-images-save": get("将已核对的原图和译图保存至当前备选稿，不发布商品", sourceImageImport, async (p) => saveSourceImageChoices(await db(), p)),
 		"source-update": get("明确补充备选商品资料；保留来源快照，不覆盖已发布或结果未知商品", sourceUpdateParams, async (p) => update(await db(), p)),
-		"source-prepare": get("按现有规则做原文原图商品稿：缺项留在备选区，不提交外站", sourceSelectionParams, async (p) => prepareSources(await db(), p)),
-		"source-publish-preview": get("冻结本次可上架子集及内容指纹，缺项商品保留，不提交", sourceSelectionParams, async (p) => publishPreview(await db(), p)),
-		"source-publish": write("人点击全部或选中上架：按冻结原文原图指纹复用既有发布写入，不重发未知结果", sourcePublishParams, (sql, p) =>
-			publishSourcePlan(sql, p, plan),
+		"source-prepare": get("准备商品稿并返回 Shopee 商品详情预览，缺项留在备选区，不建品或上架", sourceSelectionParams, async (p) =>
+			prepareSources(await db(), p),
 		),
+		"source-publish-preview": get("冻结本次可上架子集及内容指纹，缺项商品保留，不提交", sourcePublishPreviewParams, async (p) => publishPreview(await db(), p)),
+		"source-publish": write("人工确认后按冻结的商品内容复用既有发布写入，不重发未知结果", sourcePublishParams, (sql, p) => publishSourcePlan(sql, p, plan)),
 		"source-publish-result": get("读取本次人工上架持久结果；未知结果只读核对，禁止重发", sourcePublishResultParams, async (p) => publishResult(await db(), p)),
 	};
 }

@@ -45,3 +45,21 @@ export type SourceItem = {
 	deleteProblem: string | null;
 	editedAt?: string | null;
 };
+
+export type SourceListingPreview = {
+	sourceId: string;
+	title: string;
+	category: string | null;
+	images: string[];
+	description: { type: "text" | "image"; value: string }[];
+	sizeChart: string | null;
+	tiers: { name: string; options: { name: string; image: string | null }[] }[];
+	variants: { options: number[]; priceTwd: number | null; stock: number | null }[];
+	minPurchase: number | null;
+	daysToShip: number | null;
+	preOrder: boolean;
+	channels: { name: string; priceTwd: number }[];
+	usesSourceImages: boolean;
+	usesSourceDetailImages: boolean;
+	publicationHash: string | null;
+};

@@ -3,9 +3,10 @@ import { z } from "zod";
 import { db, type Sql } from "../../platform/db/index.ts";
 import { Usage } from "../../platform/errors.ts";
 import { get, type Toolkit } from "../../platform/tool.ts";
-import { snapshotSchema } from "../../platform/ui/interactable/store-monitor/schema.ts";
+import { snapshotSchema, trafficRange } from "../../platform/ui/interactable/store-monitor/schema.ts";
 import { collectDay } from "./daily.ts";
 import { collectSnapshot } from "./snapshot.ts";
+import { collectProductTraffic } from "./traffic.ts";
 
 const params = z.object({ shop: z.string().min(1) });
 type Shop = z.output<typeof params>["shop"];
@@ -45,22 +46,25 @@ export const storeMonitor: Toolkit = {
 	title: "店铺监控",
 	kind: "tool",
 	schema: new URL("./schema.sql", import.meta.url),
-	workspaces: [
-		{
-			key: "store-monitor-cheeroutdoor",
-			title: "店铺监控",
-			group: "cheeroutdoor",
-			component: "store-monitor",
-			props: { shop: "cheeroutdoor", title: "店铺监控" },
-			icon: "activity",
-			order: 5,
-		},
-	],
+	workspaces: ["cheeroutdoor", "ni1206"].map((shop) => ({
+		key: `store-monitor-${shop}`,
+		title: "店铺监控",
+		group: shop,
+		component: "store-monitor",
+		props: { shop, title: "店铺监控" },
+		icon: "activity",
+		order: 5,
+	})),
 	tools: {
 		snapshot: get("读取上次成功保存的店铺监控快照", params, async ({ shop }) => readSnapshot(await db(), shop)),
 		refresh: get("重新读取虾皮流量、商品表现及全状态目录，采集成功后保存快照", params, async ({ shop }) => refreshSnapshot(await db(), shop)),
 		daily: get("读取台湾单日的商品访客及搜索、推荐点击", params.extend({ date: z.iso.date() }), async ({ shop, date }) =>
 			collectDay(shop, await configuredShopId(await db(), shop), date),
+		),
+		traffic: get(
+			"采集当前在售商品的商品卡流量、付款转化和本商品广告表现",
+			params.extend({ range: trafficRange.default("past7days") }),
+			async ({ shop, range }) => collectProductTraffic(shop, await configuredShopId(await db(), shop), range),
 		),
 	},
 };

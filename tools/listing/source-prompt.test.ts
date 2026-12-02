@@ -191,7 +191,7 @@ test("进度快照边界验证编号、ISO时间及枚举，不能通过事实�
 	assert.throws(() => formatSourcePrompt(template, "ni1206", ids(["4"]), [source("4")], "不是ISO时间"), /导出时间无效/);
 });
 
-test("真实模板引用项目通用skill并说明本地执行、图片分流和逐件推进", async () => {
+test("真实模板引用通用流程和 ni1206 图片规则，发布以明确授权为准", async () => {
 	assert.equal(promptTemplate(markdown).includes("{{context}}"), true);
 	const result = await sourcePrompt("ni1206", ids(["4"]), [source("4", "987")]);
 	for (const path of ["AGENTS.md", ".agents/skills/listing/SKILL.md"]) assert.ok(result.prompt.includes(path), path);
@@ -212,6 +212,11 @@ test("真实模板引用项目通用skill并说明本地执行、图片分流和
 	assert.match(result.prompt, /每件|逐件/);
 	assert.match(result.prompt, /继续|推进/);
 	assert.match(result.prompt, /不覆盖人工修改/);
+	assert.match(result.prompt, /目标店铺为 ni1206 的新稿.*1688.*原首图.*取消店铺小狗角标及自动生成的下单问答图/);
+	assert.match(result.prompt, /listing reviewed-images-preview/);
+	assert.match(result.prompt, /开始转换.*上架图文.*可提交上架.*确认上架这件商品/);
+	assert.match(result.prompt, /尚未获发布授权时，停在预览/);
+	assert.doesNotMatch(result.prompt, /本任务授权.*直接上架/);
 	assert.match(result.prompt, /留在备选区/);
 	assert.match(result.prompt, /结果未知.*查询原请求.*不重复提交/);
 	assert.match(result.prompt, /备选编号、商品稿编号、最终状态/);

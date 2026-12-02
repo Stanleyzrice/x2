@@ -46,6 +46,7 @@ export const inputs = [
 	"productId",
 	"targetState",
 	"requestId",
+	"previewHash",
 	"platform",
 	"pageUrl",
 	"marker",

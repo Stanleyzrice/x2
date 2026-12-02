@@ -15,6 +15,7 @@ import { api, type Item, usePoll } from "../../api.ts";
 import type { Props } from "./schema.ts";
 import { Collector } from "./source-collection.tsx";
 import { SourceSheet } from "./source-details.tsx";
+import { SourceListingPreviewDialog } from "./source-listing-preview.tsx";
 import { SourcePromptButton } from "./source-prompt.tsx";
 import { currentPublishResult, publishReceiptOf, publishUnresolved, sourceCanPublish, sourceCanSelect } from "./source-state.ts";
 import type { PublishReceipt, SourceDeletion, SourceItem, SourceList, SourcePreparation, SourceReceipt, SourceStatus } from "./source-types.ts";
@@ -47,6 +48,7 @@ function Candidates({ item, defaultShop }: { item: Item; defaultShop: string }) 
 	const [selected, setSelected] = useState<Set<string>>(new Set());
 	const [detailId, setDetailId] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
+	const [preparation, setPreparation] = useState<SourcePreparation | null>(null);
 	const [deleting, setDeleting] = useState(false);
 	const [deleteIds, setDeleteIds] = useState<string[] | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -79,7 +81,7 @@ function Candidates({ item, defaultShop }: { item: Item; defaultShop: string }) 
 	const working = busy || deleting;
 	const activeResult = currentPublishResult(receipt, result);
 	const unresolved = publishUnresolved(receipt, result);
-	const canPublishAll = Boolean(data && data.counts.collected + data.counts.ready + data.counts.needsInput > 0);
+	const canConvertAll = Boolean(data && data.counts.collected + data.counts.ready + data.counts.needsInput > 0);
 	const saveReceipt = (next: PublishReceipt | null) => {
 		setReceipts((before) => ({ ...before, [shop]: next }));
 		remember(receiptKey, next ? JSON.stringify(next) : null);
@@ -91,7 +93,41 @@ function Candidates({ item, defaultShop }: { item: Item; defaultShop: string }) 
 			else next.delete(id);
 			return next;
 		});
-	const publish = async (all: boolean) => {
+	const convert = async (all: boolean, editedId?: string) => {
+		if (pending.current || (unresolved && !editedId) || (!all && !editedId && !publishable.length)) return;
+		pending.current = true;
+		setBusy(true);
+		if (!editedId) setPreparation(null);
+		setError(null);
+		try {
+			const prepared = await api.act<SourcePreparation>(item.id, "sourcePrepare", {
+				targetShop: shop,
+				...(all ? {} : { sourceIds: editedId ? [editedId] : publishable.map((row) => row.id) }),
+			});
+			const preview = prepared.previews[0];
+			if (!preview) throw new Error(prepared.problems.flatMap((row) => row.problems).join("；") || "当前没有可预览的备选商品。");
+			if (editedId) {
+				setPreparation(
+					(current) =>
+						current && {
+							...current,
+							items: current.items.map((entry) => (entry.id === editedId ? (prepared.items[0] ?? entry) : entry)),
+							previews: current.previews.map((entry) => (entry.sourceId === editedId ? preview : entry)),
+						},
+				);
+			} else setPreparation(prepared);
+		} catch (e) {
+			setPreparation(null);
+			setError(errorOf(e));
+		} finally {
+			if (editedId) setDetailId(null);
+			pending.current = false;
+			setBusy(false);
+			api.invalidateSources();
+			reload();
+		}
+	};
+	const publish = async (sourceId: string, previewHash: string) => {
 		if (pending.current || unresolved) return;
 		pending.current = true;
 		setBusy(true);
@@ -99,28 +135,24 @@ function Candidates({ item, defaultShop }: { item: Item; defaultShop: string }) 
 		let submitted = false;
 		const requestId = crypto.randomUUID();
 		try {
-			const sourceIds = all ? undefined : publishable.map((row) => row.id);
-			const input = { targetShop: shop, ...(sourceIds ? { sourceIds } : {}) };
-			const prepared = await api.act<SourcePreparation>(item.id, "sourcePrepare", input);
-			api.invalidateSources();
-			reload();
-			if (!prepared.items.some((row) => row.status === "ready")) {
-				setError(prepared.problems.flatMap((row) => row.problems).join("；") || "没有可上架的商品，请补齐必填资料。");
-				return;
-			}
-			const preview = await api.prepare(item.id, "sourcePublish", { ...input, requestId });
+			const preview = await api.prepare(item.id, "sourcePublish", { targetShop: shop, sourceIds: [sourceId], requestId, previewHash });
 			if (preview.trialRequired) throw new Error("当前写操作需要首次试单，请先按现有上架流程完成试单。");
 			saveReceipt({ requestId, token: preview.token, state: "running" });
 			submitted = true;
 			await api.confirm(preview.token);
 			const completed = await api.act<SourceReceipt>(item.id, "sourcePublishResult", { targetShop: shop, requestId });
 			saveReceipt({ requestId, token: preview.token, state: completed.state });
-			setSelected(new Set());
+			setPreparation((current) => {
+				const remaining = current?.previews.filter((entry) => entry.sourceId !== sourceId);
+				return current && remaining?.length ? { ...current, previews: remaining } : null;
+			});
+			toggle(sourceId, false);
 			reloadResult();
 		} catch (e) {
 			const message = errorOf(e);
 			setError(message);
 			if (submitted) {
+				setPreparation(null);
 				saveReceipt({ requestId, state: "unknown", error: message });
 				reloadResult();
 			}
@@ -207,6 +239,7 @@ function Candidates({ item, defaultShop }: { item: Item; defaultShop: string }) 
 						setShop(String(value));
 						setSelected(new Set());
 						setDetailId(null);
+						setPreparation(null);
 						setError(null);
 					}}
 					disabled={working}
@@ -231,16 +264,16 @@ function Candidates({ item, defaultShop }: { item: Item; defaultShop: string }) 
 						删除选中（{picked.length}）
 					</Button>
 				)}
-				<Button variant="outline" disabled={working || unresolved || !canPublishAll} onClick={() => void publish(true)}>
-					全部上架
+				<Button variant="outline" disabled={working || unresolved || !canConvertAll} onClick={() => void convert(true)}>
+					转换全部
 				</Button>
-				<Button disabled={working || !publishable.length || unresolved} onClick={() => void publish(false)}>
+				<Button disabled={working || !publishable.length || unresolved} onClick={() => void convert(false)}>
 					{busy && <LoaderCircleIcon className="animate-spin" />}
-					{busy ? "正在处理…" : `上架选中（${publishable.length}）`}
+					{busy && !preparation ? "正在转换…" : `开始转换（${publishable.length}）`}
 				</Button>
 				<SourcePromptButton item={item} shop={shop} sourceIds={picked.map((row) => row.id)} disabled={working} />
 			</div>
-			<ErrorMessage>{error ?? loadError}</ErrorMessage>
+			<ErrorMessage>{preparation ? loadError : (error ?? loadError)}</ErrorMessage>
 			{receipt && (
 				<PublishResult
 					result={activeResult}
@@ -272,7 +305,33 @@ function Candidates({ item, defaultShop }: { item: Item; defaultShop: string }) 
 					{data.counts.unknown ? ` · 待核对 ${data.counts.unknown} 件` : ""}
 				</p>
 			)}
-			<SourceSheet sourceId={detailId} targetShop={shop} item={item} onClose={() => setDetailId(null)} onSaved={reload} />
+			<SourceSheet
+				sourceId={detailId}
+				targetShop={shop}
+				item={item}
+				editInitially={Boolean(preparation)}
+				onClose={() => !busy && setDetailId(null)}
+				onSaved={() => (preparation && detailId ? void convert(false, detailId) : reload())}
+			/>
+			{preparation && (
+				<SourceListingPreviewDialog
+					open={detailId === null}
+					shop={shop}
+					preparation={preparation}
+					busy={busy}
+					blocked={unresolved}
+					error={error}
+					close={() => {
+						setPreparation(null);
+						setError(null);
+					}}
+					edit={(id) => {
+						setError(null);
+						setDetailId(id);
+					}}
+					publish={(id, hash) => void publish(id, hash)}
+				/>
+			)}
 			<Dialog open={deleteIds !== null} onOpenChange={(open) => !open && !deleting && setDeleteIds(null)}>
 				<DialogContent className="sm:max-w-sm">
 					<DialogHeader>

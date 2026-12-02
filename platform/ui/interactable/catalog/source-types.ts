@@ -1,5 +1,5 @@
 import type { CollectionSession as BrowserCollectionSession } from "../../../web/browser-connection.ts";
-import type { SourceFields, SourceItem, SourcePlatform } from "../../../web/listing-source.ts";
+import type { SourceFields, SourceItem, SourceListingPreview, SourcePlatform } from "../../../web/listing-source.ts";
 
 export type { SourceFields, SourceItem, SourcePlatform, SourceStatus } from "../../../web/listing-source.ts";
 
@@ -36,7 +36,7 @@ export type SourceList = {
 	total: number;
 	counts: { collected: number; ready: number; needsInput: number; listed: number; unknown: number };
 };
-export type SourcePreparation = { items: SourceItem[]; problems: { id: string; problems: string[] }[] };
+export type SourcePreparation = { items: SourceItem[]; problems: { id: string; problems: string[] }[]; previews: SourceListingPreview[] };
 export type SourceReceipt = { requestId: string; state: "prepared" | "running" | "completed" | "unknown"; items: SourceItem[] };
 export type PublishReceipt = { requestId: string; token?: string; state: SourceReceipt["state"]; error?: string };
 

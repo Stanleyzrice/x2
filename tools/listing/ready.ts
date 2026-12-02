@@ -6,7 +6,7 @@ import type { Pics } from "./pics.ts";
 import { estimateNeeds, pricingProblems, reprice, type Settings } from "./pricing.ts";
 import { type Product, productInfo, type SentInfo, usedPics } from "./product.ts";
 import { purchaseLimitOf } from "./purchase-limit.ts";
-import { validateSavedReviewedImages } from "./reviewed-images.ts";
+import { ni1206CoverSource, validateSavedReviewedImages } from "./reviewed-images.ts";
 import type { ListingRow } from "./row.ts";
 import { sizeChartOf } from "./size-chart.ts";
 import { OLD_SPECS, specsOf, structureProblems } from "./variants.ts";
@@ -26,6 +26,16 @@ export function productOf(l: ListingRow, s: Settings): { product?: Product; info
 	else if (!categoryAllowed(String(l.category_path[l.category_path.length - 1]), s.categories, l.category_exception))
 		problems.push("类目：不在本店允许的类目里，且未记录本稿类目例外");
 	if (!l.days_to_ship) problems.push("未定备货天数");
+	const pics = (l.images ?? {}) as Pics;
+	const removed = new Set<string>([...((l.removed_images ?? []) as string[])]);
+	const main = usedPics(pics, "main", removed);
+	if (l.shop === "ni1206" && !l.product_id) {
+		const cover = main[0]?.pic;
+		if (pics.imageMode !== "reviewed" || !cover?.review || !ni1206CoverSource(l, cover.from))
+			problems.push("图：ni1206 首图须为已审的无店铺角标同款图（x2 listing reviewed-images-preview）");
+		if (main.some(({ pic }) => pic.review?.provider === "ni1206-cover" || pic.review?.provider === "ni1206-answer"))
+			problems.push("图：ni1206 主图须换掉旧小狗角标图并移除自动生成的下单问答图");
+	}
 	if (l.images?.imageMode === "reviewed") {
 		try {
 			validateSavedReviewedImages(l);
@@ -39,7 +49,7 @@ export function productOf(l: ListingRow, s: Settings): { product?: Product; info
 			["detail", l.source_fields?.detailImages],
 		] as const) {
 			if (!urls) continue;
-			const actual = [...new Set(usedPics(l.images, role, new Set(l.removed_images ?? [])).map(({ pic }) => pic.from))];
+			const actual = [...new Set(usedPics(pics, role, removed).map(({ pic }) => pic.from))];
 			if (JSON.stringify(actual) !== JSON.stringify(urls)) problems.push("图：当前稿件与人工选图不一致，请按已选图片重新准备");
 		}
 	}
@@ -50,8 +60,6 @@ export function productOf(l: ListingRow, s: Settings): { product?: Product; info
 		problems.push((e as Error).message);
 	}
 	if (problems.length) return { problems: [...new Set(problems)] };
-	const pics = (l.images ?? {}) as Pics;
-	const removed = new Set<string>([...((l.removed_images ?? []) as string[])]);
 	const used = new Set(specs.tiers[0]!.options.map((o) => o.image));
 	const optionImages = Object.fromEntries(
 		(pics.options ?? []).filter((p) => !p.drop && p.imageId && !removed.has(p.imageId) && used.has(p.from)).map((p) => [p.from, p.imageId!]),
@@ -72,7 +80,7 @@ export function productOf(l: ListingRow, s: Settings): { product?: Product; info
 		...(l.channel_options ? { channelOptions: l.channel_options } : {}),
 		tiers,
 		variants: specs.variants.map((v) => ({ ...v, priceTwd: v.priceTwd! })),
-		images: usedPics(pics, "main", removed).map(({ pic }) => pic.imageId!),
+		images: main.map(({ pic }) => pic.imageId!),
 		detail: usedPics(pics, "detail", removed).map(({ pic }) => ({ id: pic.imageId!, width: pic.width!, height: pic.height! })),
 		optionImages,
 		sizeChart,

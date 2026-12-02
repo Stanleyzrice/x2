@@ -4,7 +4,19 @@ import { useState } from "react";
 import { useLightbox } from "@/components/lightbox";
 import type { Product } from "./types.ts";
 
-export function DetailImage({ src, label, open, thumbnail = false }: { src: string; label: string; open: () => void; thumbnail?: boolean }) {
+export function DetailImage({
+	src,
+	label,
+	open,
+	thumbnail = false,
+	loading = "lazy",
+}: {
+	src: string;
+	label: string;
+	open: () => void;
+	thumbnail?: boolean;
+	loading?: "eager" | "lazy";
+}) {
 	const [failedSrc, setFailedSrc] = useState<string | null>(null);
 	if (failedSrc === src)
 		return (
@@ -26,7 +38,7 @@ export function DetailImage({ src, label, open, thumbnail = false }: { src: stri
 			<img
 				src={src}
 				alt={label}
-				loading="lazy"
+				loading={loading}
 				referrerPolicy="no-referrer"
 				className={thumbnail ? "h-full w-full object-contain" : "mx-auto h-auto max-w-full"}
 				onError={() => setFailedSrc(src)}
@@ -39,10 +51,12 @@ export function DetailsContent({
 	product,
 	reading,
 	sourceLabel = "Shopee",
+	detailImageLoading = "lazy",
 }: {
 	product: Pick<Product, "productImages" | "description" | "sizeChartImage" | "detailReadAt">;
 	reading: boolean;
 	sourceLabel?: string;
+	detailImageLoading?: "eager" | "lazy";
 }) {
 	const images = [...new Set(product.productImages ?? [])];
 	const description = product.description;
@@ -83,7 +97,9 @@ export function DetailsContent({
 							</p>
 						);
 					const photoIndex = images.length + descriptionImage++;
-					return <DetailImage key={key} src={block.src} label={`详情图 ${descriptionImage}`} open={() => lightbox.open(photoIndex)} />;
+					return (
+						<DetailImage key={key} src={block.src} label={`详情图 ${descriptionImage}`} open={() => lightbox.open(photoIndex)} loading={detailImageLoading} />
+					);
 				})}
 				{description?.error && (
 					<p className="text-sm text-destructive" role="alert">

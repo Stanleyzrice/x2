@@ -154,7 +154,7 @@ test("确有cm量测时只显示已给数值，局部缺项保持未提供且不
 		["M", "65", "未提供"],
 		["L", "67", "108"],
 	]);
-	assert.equal(plan.subtitle, "供貨商成衣量測資料，非本店實測");
+	assert.equal(plan.subtitle, "供貨商尺寸資料，非本店實測");
 	assert.ok(!plan.notes.join().includes("1–3"));
 });
 

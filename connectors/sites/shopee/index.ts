@@ -119,7 +119,7 @@ const tools = {
 	"shipping-days": get("各类目的备货天数范围和现货的备货天数", undefined, () => shippingDays()),
 	performance: byPage(
 		"数据中心的商品表现：销售额、订单、件数、曝光、点击、访客、加购、转化",
-		z.object({ start: day("开始"), end: day("结束", true), period: z.enum(["past7days", "past30days"]).describe("期间") }),
+		z.object({ start: day("开始"), end: day("结束", true), period: z.enum(["day", "past7days", "past30days"]).describe("期间（day 的结束传次日零点的秒数）") }),
 		async (p, n) => {
 			const r = await performance(p.start, p.end, p.period, n);
 			return { rows: r.rows, more: n * 50 < r.total };

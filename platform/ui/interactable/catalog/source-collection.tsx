@@ -153,7 +153,7 @@ function CollectionProgress({ session, stopping, stop }: { session: CollectionSe
 				{session.total === null ? "" : ` / ${session.total}`}
 			</p>
 			{session.status === "scanning" && <p className="text-xs text-muted-foreground">正在加载本页商品，已发现 {session.scanned} 件。</p>}
-			<ErrorMessage>{session.error}</ErrorMessage>
+			<ErrorMessage>{session.error ?? session.results.findLast((result) => result.status === "failed")?.error}</ErrorMessage>
 		</section>
 	);
 }

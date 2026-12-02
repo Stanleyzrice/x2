@@ -135,6 +135,7 @@ const unescapeHtml = (s: string) => s.replace(/&gt;/g, ">").replace(/&amp;/g, "&
 /** 商品页上的几块 → Offer（纯函数） */
 export function offerOf(raw: unknown, offerId: OfferId): Offer {
 	const { tradeModel: t, offerDetail: d, freightInfo, gallery, descriptionUrl, tags } = reply(offerPage, raw, `1688 商品 ${offerId}`);
+	if (t.offerId !== offerId) throw new Error(`1688 商品编号不一致：请求 ${offerId}，读到 ${t.offerId}`);
 	const url = `https://detail.1688.com/offer/${offerId}.html`;
 	const freight = freightInfo ?? {};
 	// 规格自己的重量，没有的用整个商品的（unitWeight）；都没有是 null。kg，照 1688 填的原样回
@@ -208,8 +209,13 @@ type OfferWindow = {
 type OfferData = { gallery?: { fields?: { mainImage?: unknown[] } }; description?: { fields?: { detailUrl?: string } } };
 
 export async function offer(offerId: OfferId): Promise<Offer> {
-	const p = await page("https://detail.1688.com");
-	await p.goto(`https://detail.1688.com/offer/${offerId}.html`);
+	const p = await page("https://detail.1688.com", {
+		url: `https://detail.1688.com/offer/${offerId}.html`,
+		ready: () => {
+			const model = (window as unknown as OfferWindow).context?.result?.global?.globalData?.model;
+			return !!model?.tradeModel && !!model.offerDetail;
+		},
+	});
 	// 页面里只取要用的几块原样带回来（解析在 offerOf）；包邮、48 小时发货这几个标记是在整个 model 的 JSON 和页面的字里找的，在页面里算
 	const got = await p.run(() => {
 		const ctx = (window as unknown as OfferWindow).context?.result;
@@ -223,7 +229,8 @@ export async function offer(offerId: OfferId): Promise<Offer> {
 			json = JSON.stringify(m);
 		} catch {}
 		const text = String(document.body?.innerText ?? "");
-		const days = /"deliveryLimit":(\d+)/.exec(json);
+		const days = /"deliveryLimit":(?:"(\d+)"|(\d+))/.exec(json);
+		const deliveryDays = days ? Number(days[1] ?? days[2]) : null;
 		return {
 			page: {
 				tradeModel: m.tradeModel,
@@ -232,10 +239,10 @@ export async function offer(offerId: OfferId): Promise<Offer> {
 				gallery: ctx?.data?.gallery?.fields?.mainImage,
 				descriptionUrl: ctx?.data?.description?.fields?.detailUrl,
 				tags: {
-					onePsale: /"isOnePsale":true/.test(json) || /一件代发/.test(json + text),
+					onePsale: /"isOnePsale":true/.test(json) || /一件代发/.test(json + text) || /代发下单\s*(?:1|一)\s*件(?:价格|包邮)/.test(text),
 					freeShipping: /"freeDeliverFee":true/.test(json),
-					ship48h: (days !== null && Number(days[1]) <= 2) || /"serviceName":"(?:24|48)小时发货"/.test(json),
-					deliveryDays: days ? Number(days[1]) : null,
+					ship48h: (deliveryDays !== null && deliveryDays >= 1 && deliveryDays <= 2) || /"serviceName":"(?:24|48)小时发货"/.test(json),
+					deliveryDays,
 				},
 			},
 		};

@@ -13,8 +13,8 @@ import { type Specs, specsOf } from "./variants.ts";
 
 function settings(minimum = 1) {
 	return settingsOf({
-		shop: "ni1206",
-		shop_id: "348425",
+		shop: "example-shop",
+		shop_id: "1001",
 		pricing_template: null,
 		fx: "4.8",
 		price_per_kg_rmb: "10",
@@ -64,7 +64,7 @@ function draft(minimum?: number | null): ListingRow & { min_purchase?: number | 
 	};
 	return {
 		id: ListingId.parse("87"),
-		shop: "ni1206",
+		shop: "example-shop",
 		offer_id: offer.offerId,
 		strategy: "人选",
 		cancelled: false,

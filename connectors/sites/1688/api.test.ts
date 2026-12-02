@@ -56,6 +56,10 @@ test("商品编号兼容合法1688旧query卡片，保留数字和详情路径�
 		assert.equal(offerIdOf(url), null);
 });
 
+test("详情回包的编号与请求不一致时，不把其它商品当作采集结果", () => {
+	assert.throws(() => offerOf(sample("offer"), OfferId.parse("1058207105785")), /1688 商品编号不一致/);
+});
+
 test("详情字图按页面顺序保留，图片去重，脚本与图片内文字不混入原文", () => {
 	const parsed = descriptionOf(
 		"var offer_details=" +

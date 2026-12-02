@@ -21,7 +21,9 @@ function relay(t: TestContext) {
 	const tabs = new Map<number, Tab>();
 	const closed: number[] = [];
 	const focused: number[] = [];
+	const navigated: string[] = [];
 	const calls = { opens: 0, attaches: 0, tabs: 0, business: 0 };
+	let readyState = "complete";
 	let nextId = 100;
 	let failAttach: string | null = null;
 	let vanishOnAttach = false;
@@ -66,13 +68,15 @@ function relay(t: TestContext) {
 			tabs.delete(tab.tabId);
 			closed.push(tab.tabId);
 		} else if (body.method === "Page.bringToFront") focused.push(tab.tabId);
-		else if (body.method === "Page.navigate") tab.url = body.params!.url!;
-		else if (body.method === "Runtime.evaluate") {
+		else if (body.method === "Page.navigate") {
+			tab.url = body.params!.url!;
+			navigated.push(tab.url);
+		} else if (body.method === "Runtime.evaluate") {
 			const expression = body.params!.expression!;
 			if (expression.includes("业务")) calls.business++;
 			const window = { name: tab.name };
 			try {
-				const value: unknown = await vm.runInNewContext(expression, { window, location: { href: tab.url }, document: { readyState: "complete" } });
+				const value: unknown = await vm.runInNewContext(expression, { window, location: { href: tab.url }, document: { readyState } });
 				tab.name = window.name;
 				return Response.json({ ok: true, result: { result: { value } } });
 			} catch (error) {
@@ -85,7 +89,11 @@ function relay(t: TestContext) {
 		tabs,
 		closed,
 		focused,
+		navigated,
 		calls,
+		readyState: (value: string) => {
+			readyState = value;
+		},
 		opening: (fn: () => Promise<void>) => {
 			opening = fn;
 		},
@@ -157,6 +165,20 @@ test("浏览器标签生命周期", async (t) => {
 			/未识别到账号/,
 		);
 		assert.deepEqual(f.closed, [100]);
+	});
+
+	await t.test("读详情直接打开指定商品，资料可读时无需等待整页加载", { timeout: 5000 }, async (t) => {
+		const f = relay(t);
+		f.readyState("interactive");
+		const first = `${origin}/offer/123.html`;
+		const second = `${origin}/offer/456.html`;
+		const ready = () => document.readyState === "interactive";
+		const p = await page(origin, { url: first, ready });
+		assert.equal(f.tabs.get(p.tabId)?.url, first);
+		assert.deepEqual(f.navigated, []);
+		const reused = await page(origin, { url: second, ready });
+		assert.equal(reused.tabId, p.tabId);
+		assert.deepEqual(f.navigated, [second]);
 	});
 
 	for (const inFlight of [false, true])

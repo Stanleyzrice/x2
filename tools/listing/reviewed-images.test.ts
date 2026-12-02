@@ -8,6 +8,7 @@ import type { Sql } from "../../platform/db/index.ts";
 import { finish, makeImages } from "./images.ts";
 import type { Pic, Pics } from "./pics.ts";
 import {
+	ni1206CoverSource,
 	problemsAfterReviewedImages,
 	REVIEWED_CACHE_CHUNK_BYTES,
 	reviewedAssetsParams,
@@ -81,6 +82,18 @@ function manifest(r: ReturnType<typeof row>) {
 	});
 }
 
+test("ni1206底图可选原首图或本稿已选SKU图，排除未售色及外来图片", () => {
+	const draft = row();
+	draft.variants.variants = draft.variants.variants.filter(({ skuId }) => skuId.startsWith("0-"));
+	assert.ok(ni1206CoverSource(draft, url("main")));
+	assert.ok(ni1206CoverSource(draft, url("蓝")));
+	assert.equal(ni1206CoverSource(draft, url("红")), false);
+	assert.equal(ni1206CoverSource(draft, url("detail")), false);
+	draft.variants.tiers[0]!.options = draft.variants.tiers[0]!.options.map((option) => ({ ...option, image: null }));
+	assert.ok(ni1206CoverSource(draft, url("蓝")));
+	assert.equal(ni1206CoverSource(draft, url("红")), false);
+});
+
 test("已建商品的详情和规格素材分别绑定原详情与逐SKU原图", () => {
 	const r = row();
 	const input = { detail: [entry(url("detail"))], options: [{ ...entry(url("蓝")), skuId: "0-0" }] };
@@ -96,6 +109,12 @@ test("已建商品可单独上传主图，须来自该稿的原主图", () => {
 		reviewedAssetsParams.parse({ id: "26", productId: "900", offerId: "123", manifest: { main: [entry(sourceUrl)] } }).manifest;
 	assert.doesNotThrow(() => validatePublishedAssetSources(row(), parse(url("main"))));
 	assert.throws(() => validatePublishedAssetSources(row(), parse(url("detail"))), /原主图/);
+	const original = savedReviewedRow();
+	const cover = original.images.main[0]!;
+	cover.from = url("蓝");
+	cover.review!.provider = "ni1206-cover";
+	assert.doesNotThrow(() => validatePublishedAssetSources({ ...original, shop: "ni1206" }, parse(url("蓝"))));
+	assert.throws(() => validatePublishedAssetSources({ ...original, shop: "ni1206" }, parse(url("红"))), /原主图/);
 });
 
 function savedReviewedRow() {

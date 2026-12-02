@@ -131,11 +131,7 @@ export function chartPlan(row: ScopeRow, input: ChartTable) {
 		bindings,
 		title: toTw(table.title),
 		subtitle:
-			table.kind === "size-label"
-				? "供貨商尺碼標籤，非實際量測"
-				: table.kind === "recommendation"
-					? "供貨商建議，非成衣平量"
-					: "供貨商成衣量測資料，非本店實測",
+			table.kind === "size-label" ? "供貨商尺碼標籤，非實際量測" : table.kind === "recommendation" ? "供貨商建議，非成衣平量" : "供貨商尺寸資料，非本店實測",
 		headers: ["尺碼／款式", ...table.columns.map((c) => `${toTw(c.title)}\n${c.unit}`)],
 		rows: table.rows.map((r) => [toTw(r.label), ...r.values.map(format)]),
 		notes: [
@@ -145,7 +141,7 @@ export function chartPlan(row: ScopeRow, input: ChartTable) {
 				? "僅列供貨商原始尺碼標籤，未換算公分或其他尺碼系統；不代表實際尺寸或適穿保證。"
 				: table.kind === "recommendation"
 					? "建議範圍僅供選碼參考，請綜合身形及穿著偏好選擇。"
-					: "請與平常穿著合適的衣物尺寸比對。",
+					: "請比對平常穿著合適的商品尺寸。",
 		],
 	};
 }

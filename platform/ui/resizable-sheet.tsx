@@ -1,11 +1,12 @@
 // 在侧栏外层控制宽度和拖动区，沿用 Sheet 的焦点管理与关闭行为；宽度偏好只保存在当前浏览器。
-import { type ComponentProps, type KeyboardEvent, type PointerEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import { type ComponentProps, type KeyboardEvent, type PointerEvent, type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import { SheetContent } from "./components/ui/sheet";
 
 type Props = Omit<ComponentProps<typeof SheetContent>, "side"> & {
 	storageKey: string;
 	defaultWidth?: number;
 	minWidth?: number;
+	header?: ReactNode;
 };
 
 function storedWidth(key: string, fallback: number): number {
@@ -17,7 +18,7 @@ function storedWidth(key: string, fallback: number): number {
 	}
 }
 
-export function ResizableSheetContent({ storageKey, defaultWidth = 672, minWidth = 400, children, style, className, ...props }: Props) {
+export function ResizableSheetContent({ storageKey, defaultWidth = 672, minWidth = 400, children, header, style, className, ...props }: Props) {
 	const [width, setWidth] = useState(() => storedWidth(storageKey, defaultWidth));
 	const [viewport, setViewport] = useState(() => window.innerWidth);
 	const [dragging, setDragging] = useState(false);
@@ -137,6 +138,7 @@ export function ResizableSheetContent({ storageKey, defaultWidth = 672, minWidth
 			>
 				<span className="h-10 w-1 rounded-full bg-border" />
 			</div>
+			{header}
 			<div id={scrollId} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
 				{children}
 			</div>

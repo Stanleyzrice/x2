@@ -10,7 +10,7 @@ import type { Json, Sql } from "../../platform/db/index.ts";
 import { Usage } from "../../platform/errors.ts";
 import { parseJson } from "../../platform/tool.ts";
 import { finish, original } from "./images.ts";
-import type { Pic, Pics } from "./pics.ts";
+import { imageReviewProvider, type Pic, type Pics } from "./pics.ts";
 import { settingsOf } from "./pricing.ts";
 import { detailFits, MAX_DETAIL, MAX_MAIN } from "./product.ts";
 import { inShopQueued } from "./queue.ts";
@@ -26,7 +26,7 @@ const image = z.strictObject({
 	sourceSha256: hash,
 	path: z.string().trim().refine(isAbsolute, "图片须为本地绝对路径").nullable().default(null),
 	sha256: hash,
-	provider: z.enum(["openai-image", "clean-original", "xiangji"]),
+	provider: imageReviewProvider,
 	evidence,
 });
 export const reviewedImagesManifest = z.strictObject({
@@ -79,6 +79,12 @@ export function reviewedImagesScope(row: SourceRow): string {
 	return createHash("sha256")
 		.update(JSON.stringify([sizeChartScope(row), reviewedOptions(row)]))
 		.digest("hex");
+}
+
+export function ni1206CoverSource(row: SourceRow, url: string): boolean {
+	if (url === (row.offer?.images?.[0] ?? row.offer?.image) || reviewedOptions(row).some((option) => option.sourceUrl === url)) return true;
+	const selected = specsOf(row.variants)?.variants;
+	return row.offer?.skus.some((sku) => sku.image === url && selected?.some((variant) => variant.skuId === sku.skuId && variant.specId === sku.specId)) ?? false;
 }
 
 function sourceLists(row: SourceRow) {
@@ -160,7 +166,7 @@ async function reviewedBytes(sql: Sql, input: ImageInput, role: (typeof roles)[n
 		processed = saved.image;
 	} else if (input.path) processed = inspect(new Uint8Array(await readFile(input.path)), input.path);
 	else if (input.provider === "clean-original") processed = source;
-	else throw new Usage("OpenAI Image 编辑图须填写本地绝对路径");
+	else throw new Usage("编辑与排版成图须填写本地绝对路径");
 	validateReviewedBytes(input, processed, source.sha256, role);
 	return processed;
 }
@@ -216,6 +222,8 @@ export async function importReviewedImages(sql: Sql, p: z.output<typeof reviewed
 	if (!row) throw new Usage(`没有商品稿 ${p.id}`);
 	editable(row);
 	validateReviewedManifest(row, p.manifest);
+	if (row.shop === "ni1206" && p.manifest.main.some((input) => input.provider === "ni1206-cover" || input.provider === "ni1206-answer"))
+		throw new Usage("ni1206 主图须换掉旧小狗角标图并移除自动生成的下单问答图");
 	const before = state(row);
 	const [shop] = await sql<ShopSettingsRow[]>`select * from shop_settings where shop = ${row.shop}`;
 	if (!shop) throw new Usage(`没有店铺设置 ${row.shop}`);
@@ -243,7 +251,8 @@ export async function importReviewedImages(sql: Sql, p: z.output<typeof reviewed
 			};
 			if (!cache.has(processed.sha256)) cache.set(processed.sha256, await persistReviewedImage(sql, input, processed));
 			const pic: Pic = { from: input.sourceUrl, sha: input.sourceSha256, review: provenance };
-			await finish(sql, row.shop, settings.mark, pic, processed, (fn) => inShopQueued(settings.shopId, fn));
+			const useAsIs = row.shop === "ni1206" && role === "main" && input === p.manifest.main[0];
+			await finish(sql, row.shop, useAsIs ? null : settings.mark, pic, processed, (fn) => inShopQueued(settings.shopId, fn));
 			pics[role].push(pic);
 		}
 	return sql.begin(async (tx) => {
@@ -268,7 +277,9 @@ export async function importReviewedImages(sql: Sql, p: z.output<typeof reviewed
 export function validatePublishedAssetSources(row: SourceRow, assets: z.output<typeof publishedAssets>) {
 	const sources = sourceLists(row);
 	const main = new Set(sources.main);
-	if (assets.main.some((entry) => !main.has(entry.sourceUrl))) throw new Usage("主图素材URL须来自此商品的原主图");
+	const cover = row.images.main?.[0];
+	if (row.shop === "ni1206" && cover?.review?.provider === "ni1206-cover") main.add(cover.from);
+	if (assets.main.some((entry) => !main.has(entry.sourceUrl))) throw new Usage("主图素材URL须来自此商品的原主图或已审首图来源");
 	const detail = new Set(sources.detail);
 	if (assets.detail.some((entry) => !detail.has(entry.sourceUrl))) throw new Usage("详情素材URL须来自此商品的原详情");
 	const skus = new Map(row.offer!.skus.map((sku) => [sku.skuId, sku.image]));

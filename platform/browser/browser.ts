@@ -16,6 +16,7 @@ export type Page = {
 	run<A extends readonly unknown[], R>(fn: (...args: A) => R, ...args: A): Promise<Awaited<R>>;
 	goto(url: string): Promise<void>;
 };
+type PageTarget = { url: string; ready: () => boolean };
 
 export type Browser = { id: string; label: string; attached: number[] };
 
@@ -182,14 +183,20 @@ async function pace(b: Browser, site: string): Promise<void> {
 	if (gap) await spaced(`${b.id}-${site}`, gap);
 }
 
-async function settle(c: RelayClient, tabId: number, origin: string, site: string, timeoutMs = 30_000): Promise<void> {
+async function settle(c: RelayClient, tabId: number, origin: string, site: string, target?: PageTarget): Promise<void> {
+	const timeoutMs = 30_000;
 	const until = Date.now() + timeoutMs;
+	const ready = target ? `, ready: location.href === ${JSON.stringify(target.url)} && (${target.ready.toString()})()` : "";
 	let last = "";
 	for (;;) {
-		const s = await c.eval<{ state: string; url: string }>(tabId, "({ state: document.readyState, url: location.href })").catch(() => null);
+		const s = await c
+			.eval<{ state: string; url: string; ready?: boolean }>(tabId, `({ state: document.readyState, url: location.href${ready} })`)
+			.catch(() => null);
 		if (s && sites.get(site)?.challenge?.url(s.url)) throw new Hit(tabId);
-		if (s?.state === "complete" && s.url === last) break;
-		last = s?.state === "complete" ? s.url : "";
+		if (s && (s.state === "complete" || s.ready)) {
+			if (s.url === last) break;
+			last = s.url;
+		} else last = "";
 		if (Date.now() > until) throw new Error(`页面 ${timeoutMs / 1000} 秒还没加载完`);
 		await sleep(300);
 	}
@@ -217,7 +224,7 @@ export function guarded(fn: (...args: never[]) => unknown, args: readonly unknow
 }
 
 const opened = new AsyncLocalStorage<number[]>();
-const finding = new Map<string, Promise<number>>();
+const finding = new Map<string, Promise<{ tabId: number; fresh: boolean }>>();
 const probeTabs = new Map<string, { owner: number[]; shared: boolean; closing: boolean }>();
 const probeTabKey = (browser: string, tabId: number) => `${browser}:${tabId}`;
 
@@ -253,7 +260,7 @@ async function attached<T>(c: RelayClient, tabId: number, run: () => Promise<T>)
 	}
 }
 
-async function tabFor(c: RelayClient, b: Browser, origin: string, site: string): Promise<number> {
+async function tabFor(c: RelayClient, b: Browser, origin: string, site: string, target?: PageTarget): Promise<{ tabId: number; fresh: boolean }> {
 	for (const t of await browserTabs(c)) {
 		if (!t.url.startsWith(origin)) continue;
 		const temporary = probeTabs.get(probeTabKey(b.id, t.tabId));
@@ -267,11 +274,11 @@ async function tabFor(c: RelayClient, b: Browser, origin: string, site: string):
 		}
 		if ((await c.eval<string>(t.tabId, "window.name")) === MARK) {
 			verification.own(site, b.id, t.tabId);
-			return t.tabId;
+			return { tabId: t.tabId, fresh: false };
 		}
 	}
 	await pace(b, site);
-	const tab = await c.openTab(origin);
+	const tab = await c.openTab(target?.url ?? origin);
 	verification.own(site, b.id, tab.tabId);
 	const owner = opened.getStore();
 	if (owner) {
@@ -279,9 +286,10 @@ async function tabFor(c: RelayClient, b: Browser, origin: string, site: string):
 		probeTabs.set(probeTabKey(b.id, tab.tabId), { owner, shared: false, closing: false });
 	}
 	await attachTab(c, tab.tabId);
-	await settle(c, tab.tabId, origin, site);
+	if (target) await c.send(tab.tabId, "Emulation.setFocusEmulationEnabled", { enabled: true });
+	await settle(c, tab.tabId, origin, site, target);
 	await c.eval(tab.tabId, `window.name = ${JSON.stringify(MARK)}`);
-	return tab.tabId;
+	return { tabId: tab.tabId, fresh: true };
 }
 
 export async function browserTabs(client: RelayClient) {
@@ -290,24 +298,35 @@ export async function browserTabs(client: RelayClient) {
 	return tabs;
 }
 
-export async function page(origin: string): Promise<Page> {
+export async function page(origin: string, target?: PageTarget): Promise<Page> {
 	const b = await pick(origin);
 	const site = siteOf(origin) ?? new URL(origin).host;
 	const c = new RelayClient({ browser: b.id });
+	const navigate = async (tabId: number, url: string, waitFor?: PageTarget) => {
+		await pace(b, site);
+		await c.navigate(tabId, url);
+		await settle(c, tabId, origin, site, waitFor);
+		await c.eval(tabId, `window.name = ${JSON.stringify(MARK)}`);
+	};
 	const id = await within(b, site, async () => {
-		const key = `${b.id} ${origin}`;
+		const key = `${b.id} ${target?.url ?? origin}`;
 		let found = finding.get(key);
 		if (!found) {
-			found = tabFor(c, b, origin, site).finally(() => finding.delete(key));
+			found = tabFor(c, b, origin, site, target).finally(() => finding.delete(key));
 			finding.set(key, found);
 		}
-		const tabId = await found;
+		const { tabId, fresh } = await found;
 		// finding 的等待者也可能来自另一异步上下文；临时页一旦被借用，创建者不再独占清理权。
 		const temporary = probeTabs.get(probeTabKey(b.id, tabId));
 		if (temporary?.closing) throw new RelayError(`X2 临时标签页 ${tabId} 正在释放，请重新读取`, "NOT_FOUND", false);
 		if (temporary && temporary.owner !== opened.getStore()) temporary.shared = true;
 		// 后台标签页当成有焦点：不然有的页面不启动（2026-09-30：聊聊在后台标签页里不登录、不发请求）
-		await attached(c, tabId, () => c.send(tabId, "Emulation.setFocusEmulationEnabled", { enabled: true }));
+		if (!target || !fresh) {
+			await attached(c, tabId, async () => {
+				await c.send(tabId, "Emulation.setFocusEmulationEnabled", { enabled: true });
+				if (target) await navigate(tabId, target.url, target);
+			});
+		}
 		return tabId;
 	});
 	const run = <A extends readonly unknown[], R>(fn: (...args: A) => R, ...args: A): Promise<Awaited<R>> =>
@@ -324,15 +343,7 @@ export async function page(origin: string): Promise<Page> {
 		browser: b.id,
 		tabId: id,
 		run,
-		goto: (url) =>
-			within(b, site, () =>
-				attached(c, id, async () => {
-					await pace(b, site);
-					await c.navigate(id, url);
-					await settle(c, id, origin, site);
-					await c.eval(id, `window.name = ${JSON.stringify(MARK)}`);
-				}),
-			),
+		goto: (url) => within(b, site, () => attached(c, id, () => navigate(id, url))),
 	};
 }
 
