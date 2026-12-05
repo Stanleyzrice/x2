@@ -4,7 +4,7 @@
 // 同一个进程里 2 分钟内读过的复用（一批几项加购、x2 orders source 找完再检查，不用每次整套重读：1688 对频率敏感，读多了弹滑块）
 
 import { type BuyerOrder, buyerOrders, type Refund, cart as readCart, refund as readRefund, traces } from "../../connectors/sites/1688/api.ts";
-import { ChanbossOrderId, type Order } from "../../connectors/sites/chanboss/api.ts";
+import { ChanbossOrderId, orders as chanbossOrders, type Order } from "../../connectors/sites/chanboss/api.ts";
 import { inAccount, logins } from "../../platform/browser/browser.ts";
 import type { Sql } from "../../platform/db/index.ts";
 import { NeedsHuman } from "../../platform/errors.ts";
@@ -13,7 +13,7 @@ import type { CartLine, Purchase } from "./allocate.ts";
 import { type KnownOrderDate, type OrderDateRange, orderBounds, readShopeeOrders, shopeeOrderRow } from "./shopee.ts";
 import { refreshChosen } from "./source.ts";
 
-/** chanboss 状态：站上的代码 → chanboss 的词。paid、arrive 是推断的（2026-10-09 没有这两种状态的订单可核对） */
+/** Chanboss 的订单状态。待处理页签使用 paid。 */
 export const CHANBOSS_STATUS: Record<string, string> = {
 	paid: "待处理",
 	pre_report: "已预报",
@@ -74,6 +74,52 @@ export function orderRow(r: Order) {
 		problem: Number(r.problem) ? r.problem_note || `问题（${r.problem_type}）` : null,
 		cancelled_at: platform === "CANCELLED" ? time(r.cancel_time) : null,
 	};
+}
+
+export async function readPendingOrders(sql: Sql, shops: string[], range?: OrderDateRange, account?: string) {
+	const names = [...new Set(shops)];
+	if (!names.length) return [];
+	const settings = await sql<{ shop: string; shop_id: string }[]>`select shop, shop_id from shop_settings where shop in ${sql(names)}`;
+	if (settings.length !== names.length) throw new NeedsHuman("部分采购店铺缺少店铺编号，请检查 X2 店铺设置");
+	const shopById = new Map(settings.map(({ shop, shop_id }) => [shop_id, shop]));
+	const bounds = orderBounds(range);
+	const to = bounds ? bounds.end.getTime() / 1000 - 1 : Math.floor(Date.now() / 1000);
+	const from = bounds ? bounds.start.getTime() / 1000 : to - 60 * 86_400;
+	const collect = () => pendingPages(shopById, from, to, account);
+	return account ? inAccount("chanboss", account, collect) : collect();
+}
+
+async function pendingPages(shopById: Map<string, string>, from: number, to: number, expectedAccount?: string) {
+	const pendingPage = (page: number) => chanbossOrders(from, to, page, [], 50, { status: "paid", expectedAccount });
+	const first = await pendingPage(1);
+	const { total, pageCount } = first;
+	if (!Number.isSafeInteger(total) || total < 0 || !Number.isSafeInteger(pageCount) || pageCount < 0 || (total > 0 && pageCount === 0))
+		throw new Error("Chanboss 订单总数或分页无效，请重新采集");
+	const ids = new Set<string>();
+	const sns = new Set<string>();
+	const rows: (Pick<ReturnType<typeof orderRow>, "sn" | "shop_id" | "created_at" | "ship_by" | "platform_status" | "items" | "items_text"> & {
+		shop: string;
+	})[] = [];
+	for (let n = 1; n <= Math.max(pageCount, 1); n++) {
+		const page = n === 1 ? first : await pendingPage(n);
+		if (page.total !== total || page.pageCount !== pageCount || (!page.rows.length && ids.size < total))
+			throw new Error("Chanboss 订单分页不完整或总数变化，请重新采集");
+		for (const raw of page.rows) {
+			const id = String(raw.id).trim();
+			if (!id || ids.has(id)) throw new Error("Chanboss 订单编号缺失或重复，请重新采集");
+			ids.add(id);
+			const shop = shopById.get(String(raw.platform_shop_id ?? ""));
+			if (!shop || raw.status !== "paid") continue;
+			if (sns.has(raw.sn)) throw new Error("Chanboss 待处理列表出现重复订单号，请重新采集");
+			sns.add(raw.sn);
+			const { sn, shop_id, created_at, ship_by, platform_status, items, items_text } = orderRow(raw);
+			if (!items.length || items.some((item) => !item.itemId || !item.modelId || !Number.isSafeInteger(item.qty) || item.qty < 1))
+				throw new Error(`Chanboss 订单 ${sn} 商品明细不完整，请重新采集`);
+			rows.push({ sn, shop, shop_id, created_at, ship_by, platform_status, items, items_text });
+		}
+	}
+	if (ids.size !== total) throw new Error("Chanboss 订单数量不完整，请重新采集");
+	return rows;
 }
 
 export const signedOf = (status: string) => /签收/.test(status);

@@ -217,17 +217,18 @@ test("订单按全部行聚合，未知/退款不被其他已付款行盖过，�
 	assert.doesNotThrow(() => assertProcurementAvailable([{ sn: "order", purchase: match("unmatched", true) }], ["order"]));
 });
 
-test("monitor首屏只读完整采购快照，已出货历史需求先占量但不进入待出货列表", async () => {
+test("monitor 只显示全老板待处理订单，已出货历史需求先占用采购量", async () => {
 	const f = evidenceFixture();
 	const current = {
 		sn: "new-order",
 		shop: target.shop,
 		shop_id: target.shopId,
+		checked_at: new Date("2026-11-06T06:00:00Z"),
 		created_at: new Date("2026-11-06T05:00:00Z"),
 		ship_by: null,
 		items_text: "当前待采购",
 		items: [item],
-		step: null,
+		platform_status: "待出货",
 		cart_pending: [],
 		cart_done: [],
 	};
@@ -237,7 +238,8 @@ test("monitor首屏只读完整采购快照，已出货历史需求先占量但�
 		if (!("raw" in strings)) return {};
 		const query = strings.join("?");
 		queries.push(query);
-		if (query.includes("from orders o")) return Promise.resolve(query.includes("and o.procurement_eligible") ? [current] : [previous, current]);
+		if (query.includes("from procurement_order_snapshots")) return Promise.resolve([current]);
+		if (query.includes("from orders o")) return Promise.resolve([previous, current]);
 		if (query.includes("from sources")) return Promise.resolve([]);
 		if (query.includes("from listings")) return Promise.resolve([listing]);
 		if (query.includes("from catalog_products")) return Promise.resolve([catalog]);

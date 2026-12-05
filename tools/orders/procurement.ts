@@ -1,10 +1,10 @@
-// 订单提醒直接读取 Shopee；开始采购时另读采购事实，预览和确认都校验同一份完整订单，结果未知只查询原确认记录。
+// 采集 Chanboss 待处理订单；加购前另行核对订单与采购记录。
 import { z } from "zod";
 import { OrderSn } from "../../connectors/sites/shopee/seller.ts";
 import type { Sql } from "../../platform/db/index.ts";
 import { Usage } from "../../platform/errors.ts";
 import { parseJson } from "../../platform/tool.ts";
-import type { Monitor, PurchaseResult } from "../../platform/web/procurement.ts";
+import type { Monitor, PendingOrders, PurchaseResult } from "../../platform/web/procurement.ts";
 import type { Outcome, Ran } from "../../platform/writes.ts";
 import { refreshAccount } from "../reimbursement/index.ts";
 import { checkOrders } from "./check.ts";
@@ -16,11 +16,11 @@ import {
 	readPurchaseEvidence,
 	summarizePurchase,
 } from "./procurement-evidence.ts";
-import { type EvidenceCatalog, type ProcurementItem, procurementDemand, procurementLines } from "./procurement-items.ts";
+import { type EvidenceCatalog, type ProcurementItem, procurementDemand, procurementImage, procurementLines } from "./procurement-items.ts";
 import { type MatchNeed, matchProcurement } from "./procurement-matches.ts";
 import { purchaseState, samePurchase, selectPurchase } from "./purchase.ts";
-import { buyAccount, readAll, reuse, writeOrders } from "./read.ts";
-import { type OrderDateRange, orderBounds, orderDateRange } from "./shopee.ts";
+import { buyAccount, readAll, readPendingOrders, reuse } from "./read.ts";
+import { type OrderDateRange, orderDateRange } from "./shopee.ts";
 import { snapshot } from "./status.ts";
 import { cartParams } from "./writes.ts";
 
@@ -48,39 +48,37 @@ type MonitorRow = {
 	items_text: string | null;
 	platform_status: string;
 	items: ProcurementItem[];
-	step: string | null;
 	cart_pending: string[];
 	cart_done: string[];
 };
-type MonitorSync = { unreadSince?: number | null; at: string | null; error: string | null; excluded: Awaited<ReturnType<typeof writeOrders>>["excluded"] };
-const syncs = new WeakMap<Sql, Map<string, MonitorSync>>();
-const purchaseErrors = new WeakMap<Sql, { account: string | null; capturedAt: string | null; error: string }>();
-const scopeKey = (shops: string[], range?: OrderDateRange) => JSON.stringify([[...new Set(shops)].sort(), range]);
+type StoredRow = (MonitorRow | { sn: null }) & { checked_at: Date };
+const scopeKey = (shops: string[], range?: OrderDateRange, account?: string) =>
+	JSON.stringify([[...new Set(shops)].sort(), range?.from, range?.to, ...(account ? [account] : [])]);
 async function refreshPurchases(sql: Sql): Promise<void> {
 	const account = await buyAccount(sql);
 	if (!account) throw new Usage("请先配置 1688 采购账号");
 	const result = await refreshAccount(sql, { id: account.userId, name: account.loginId });
 	if (result.status !== "succeeded") throw new Error(result.error ?? "1688 采购订单仍在同步，保留上次成功快照");
-	purchaseErrors.delete(sql);
 }
 
-export async function monitor(sql: Sql, shops: string[], range?: OrderDateRange, unreadSince?: number | null) {
-	const bounds = orderBounds(range);
-	const [rows, historical, evidence] = await Promise.all([
-		sql<MonitorRow[]>`select o.sn, o.shop, o.shop_id, o.created_at, o.ship_by, o.items, o.items_text, o.step, o.platform_status,
+export async function monitor(sql: Sql, shops: string[], range?: OrderDateRange, unreadSince?: number | null, error: string | null = null) {
+	const [saved, historical, evidence] = await Promise.all([
+		sql<StoredRow[]>`select s.checked_at, o.*,
 		array(select distinct l->>'modelId' from writes w, jsonb_array_elements(w.params->'lines') l where w.op = '加购'
 			and w.status in ('待执行', '已提交', '结果未知', '不一致') and l->>'sn' = o.sn) as cart_pending,
 		array(select distinct l->>'modelId' from writes w, jsonb_array_elements(w.params->'lines') l where w.op = '加购'
 			and w.status in ('成功', '已核对') and l->>'sn' = o.sn) as cart_done
-		from orders o where o.shop in ${sql(shops)} and o.order_source = 'shopee' and o.procurement_eligible and o.platform_status = '待出货'
-		and (${bounds?.start ?? null}::timestamptz is null or o.created_at >= ${bounds?.start ?? null} and o.created_at < ${bounds?.end ?? null})
- order by o.created_at desc nulls last, o.sn desc`,
+		from procurement_order_snapshots s left join lateral jsonb_to_recordset(s.orders) as o(
+			sn text, shop text, shop_id text, created_at timestamptz, ship_by timestamptz, items jsonb, items_text text, platform_status text
+		) on true where s.scope = ${scopeKey(shops, range)} order by o.created_at desc nulls last, o.sn desc`,
 		// 其他店铺及已履约需求一起分配数量，不能把以前已购买的件数重新分给当前待采购订单。
-		sql<MonitorRow[]>`select o.sn, o.shop, o.shop_id, o.created_at, o.ship_by, o.items, o.items_text, o.step, o.platform_status,
+		sql<MonitorRow[]>`select o.sn, o.shop, o.shop_id, o.created_at, o.ship_by, o.items, o.items_text, o.platform_status,
 		array[]::text[] as cart_pending, array[]::text[] as cart_done from orders o where o.order_source = 'shopee'
 		and o.platform_status in ('待出货', '已出货', '已完成', '退货退款', '取消中', '状态待核对', '包裹状态待核对')`,
 		readPurchaseEvidence(sql),
 	]);
+	const rows = saved.filter((row) => row.sn !== null);
+	const pending = new Set(rows.map((row) => row.sn));
 	const demands = [...new Map([...historical, ...rows].map((row) => [row.sn, row])).values()];
 	const itemIds = [...new Set(demands.flatMap((row) => row.items.map((item) => item.itemId)))];
 	const demandShops = [...new Set(demands.map((row) => row.shop))];
@@ -106,7 +104,10 @@ export async function monitor(sql: Sql, shops: string[], range?: OrderDateRange,
 			sn: row.sn,
 			modelId: item.modelId,
 			qty: item.qty,
-			heldStatus: ["取消中", "状态待核对", "包裹状态待核对"].includes(row.platform_status) ? row.platform_status : undefined,
+			heldStatus:
+				["取消中", "状态待核对", "包裹状态待核对"].includes(row.platform_status) || (pending.has(row.sn) && row.platform_status !== "待出货")
+					? row.platform_status || "平台状态待核对"
+					: undefined,
 			createdAt: row.created_at?.toISOString() ?? null,
 			offerIds: [
 				...new Set([
@@ -120,11 +121,8 @@ export async function monitor(sql: Sql, shops: string[], range?: OrderDateRange,
 		})),
 	);
 	const targets = new Map(needs.map((need) => [`${need.sn}:${need.modelId}`, need.target]));
-	const failure = purchaseErrors.get(sql);
-	const purchaseError = failure && failure.account === evidence.coverage.selected && failure.capturedAt === evidence.coverage.capturedAt ? failure.error : null;
-	const purchases = purchaseError ? { ...evidence.coverage, complete: false, error: purchaseError } : evidence.coverage;
-	const sync = syncs.get(sql)?.get(scopeKey(shops, range));
-	const matches = matchProcurement(needs, evidence.records, purchases, unreadSince === undefined ? sync?.unreadSince : unreadSince);
+	const purchases = evidence.coverage;
+	const matches = matchProcurement(needs, evidence.records, purchases, unreadSince);
 	const orders = rows.map((r) => {
 		const lines = procurementLines({ shop: r.shop, shopId: r.shop_id, items: r.items }, sources, listings, catalog).map((line) => ({
 			...line,
@@ -148,49 +146,60 @@ export async function monitor(sql: Sql, shops: string[], range?: OrderDateRange,
 		};
 	});
 	return {
-		checkedAt: sync?.at ?? null,
-		excluded: sync?.excluded ?? [],
-		error: sync?.error ?? null,
+		checkedAt: saved[0]?.checked_at.toISOString() ?? null,
+		excluded: [],
+		error,
 		purchases,
 		orders,
 		demand: procurementDemand(orders),
 	} satisfies Monitor;
 }
 
-export async function syncMonitor(sql: Sql, shops: string[], force = false, range?: OrderDateRange) {
-	const key = scopeKey(shops, range);
-	const states = syncs.get(sql) ?? new Map<string, MonitorSync>();
-	syncs.set(sql, states);
+async function refreshPendingSnapshot(sql: Sql, key: string, shops: string[], force: boolean, range?: OrderDateRange, account?: string) {
 	try {
-		const current = await reuse(
+		const { at, orders } = await reuse(
 			`procurement-monitor:${key}`,
 			async () => {
-				const { excluded, unreadSince } = await writeOrders(sql, shops, range);
-				return { at: new Date().toISOString(), excluded, unreadSince, error: null };
+				const at = new Date();
+				return { at, orders: await readPendingOrders(sql, shops, range, account) };
 			},
 			force ? 0 : 60_000,
 		);
-		states.set(key, current);
+		await sql`insert into procurement_order_snapshots (scope, orders, checked_at) values (${key}, ${sql.json(orders)}, ${at})
+			on conflict (scope) do update set orders = excluded.orders, checked_at = excluded.checked_at
+			where procurement_order_snapshots.checked_at < excluded.checked_at`;
+		return null;
 	} catch (e) {
-		states.set(key, { ...(states.get(key) ?? { at: null, excluded: [] }), error: (e as Error).message });
+		return (e as Error).message;
 	}
-	const saved = await monitor(sql, shops, range);
-	const { selected, capturedAt, error } = saved.purchases;
-	if (
-		!force &&
-		(/滑块|安全验证/.test(error ?? "") ||
-			(saved.purchases.complete &&
-				capturedAt &&
-				Date.now() - Date.parse(capturedAt) < 15 * 60_000 &&
-				!saved.orders.some((o) => o.createdAt && o.createdAt > capturedAt)))
-	)
-		return saved;
-	try {
-		await refreshPurchases(sql);
-	} catch (e) {
-		purchaseErrors.set(sql, { account: selected, capturedAt, error: (e as Error).message });
-	}
-	return monitor(sql, shops, range);
+}
+
+export async function syncMonitor(sql: Sql, shops: string[], force = false, range?: OrderDateRange, unreadSince?: number | null) {
+	const error = await refreshPendingSnapshot(sql, scopeKey(shops, range), shops, force, range);
+	return monitor(sql, shops, range, unreadSince, error);
+}
+
+export async function syncPendingOrders(sql: Sql, shops: string[], account: string, range?: OrderDateRange): Promise<PendingOrders> {
+	const key = scopeKey(shops, range, account);
+	const error = await refreshPendingSnapshot(sql, key, shops, true, range, account);
+	const saved = await sql<
+		((Pick<MonitorRow, "sn" | "shop" | "created_at" | "ship_by" | "items"> | { sn: null }) & { checked_at: Date })[]
+	>`select s.checked_at, o.* from procurement_order_snapshots s left join lateral jsonb_to_recordset(s.orders) as o(
+		sn text, shop text, created_at timestamptz, ship_by timestamptz, items jsonb
+	) on true where s.scope = ${key} order by o.created_at desc nulls last, o.sn desc`;
+	return {
+		checkedAt: saved[0]?.checked_at.toISOString() ?? null,
+		error,
+		orders: saved
+			.filter((row) => row.sn !== null)
+			.map((row) => ({
+				sn: row.sn,
+				shop: row.shop,
+				createdAt: row.created_at?.toISOString() ?? null,
+				shipBy: row.ship_by?.toISOString() ?? null,
+				lines: row.items.map(({ itemId, modelId, name, spec, qty, image }) => ({ itemId, modelId, name, spec, qty, image: procurementImage(image) })),
+			})),
+	};
 }
 
 async function selected(sql: Sql, p: z.infer<typeof selectionParams>) {
@@ -198,7 +207,8 @@ async function selected(sql: Sql, p: z.infer<typeof selectionParams>) {
 	const reads = await readAll(sql, undefined, p.shops, p.dateRange, true);
 	const bad = reads.results.find((r) => !r.ok);
 	if (bad) throw new Usage(`${bad.what}读取失败，停止采购以避免重复：${bad.error ?? "未知原因"}`);
-	const latest = await monitor(sql, p.shops, p.dateRange, reads.unreadSince);
+	const latest = await syncMonitor(sql, p.shops, true, p.dateRange, reads.unreadSince);
+	if (latest.error) throw new Usage(`Chanboss 待处理订单读取失败：${latest.error}`);
 	assertProcurementAvailable(latest.orders, p.orders);
 	const state = await snapshot(sql, reads);
 	const expected = new Map(latest.orders.flatMap((order) => order.lines.map((line) => [`${order.sn}:${line.modelId}`, line] as const)));

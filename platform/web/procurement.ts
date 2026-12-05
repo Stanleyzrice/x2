@@ -34,6 +34,10 @@ export type Order = {
 	cartDone: boolean;
 	purchase?: PurchaseMatch;
 };
+export type PendingOrder = Pick<Order, "sn" | "shop" | "createdAt" | "shipBy"> & {
+	lines: Pick<OrderLine, "itemId" | "modelId" | "name" | "spec" | "qty" | "image">[];
+};
+export type PendingOrders = { checkedAt: string | null; error: string | null; orders: PendingOrder[] };
 export type Quantities = { qty: number; paidQty: number; unpaidQty: number; buyQty: number; reviewQty: number };
 export type SkuDemand = Quantities & {
 	image: string | null;

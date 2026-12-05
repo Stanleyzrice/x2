@@ -13,8 +13,9 @@ test("API 错误只显示文字消息，空回包或非文字 error 仍保留 HT
 	await assert.rejects(api.pages(), { name: "Error", message: "需要重新登录" });
 });
 
-test("采购必须带上自定义下单日期，拒绝截断或缺少订单的快照，允许重读", async (t) => {
+test("采购采集使用授权的 Chanboss 账号和下单日期，拒绝截断或缺少订单的快照", async (t) => {
 	const dateRange = { from: "2026-11-03", to: "2026-11-11" };
+	const account = "chanboss-fixture";
 	const good = { checkedAt: "latest", error: null, orders: [] };
 	const replies = [new Response('{"orders":'), Response.json({}), Response.json(good)];
 	const bodies: unknown[] = [];
@@ -22,13 +23,13 @@ test("采购必须带上自定义下单日期，拒绝截断或缺少订单的�
 		bodies.push(JSON.parse(String(opt.body)));
 		return replies.shift()!;
 	});
-	await assert.rejects(api.readProcurement("one", dateRange, true), /返回的数据不完整/);
-	await assert.rejects(api.readProcurement("one", dateRange, false), /缺少订单列表/);
-	assert.deepEqual(await api.readProcurement("one", dateRange, true), good);
-	assert.deepEqual(bodies.slice(0, 2), [
-		{ item: "one", action: "sync", input: { dateRange, force: true } },
-		{ item: "one", action: "monitor", input: { dateRange } },
-	]);
+	await assert.rejects(api.readProcurement("one", dateRange, account), /返回的数据不完整/);
+	await assert.rejects(api.readProcurement("one", dateRange, account), /缺少订单列表/);
+	assert.deepEqual(await api.readProcurement("one", dateRange, account), good);
+	assert.deepEqual(
+		bodies,
+		Array.from({ length: 3 }, () => ({ item: "one", action: "sync", input: { dateRange, account } })),
+	);
 });
 
 test("预加载订单采购页面不启动无日期订单采集或汇总", async (t) => {

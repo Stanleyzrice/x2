@@ -85,3 +85,9 @@ alter table orders add column if not exists shopee_order_id text;
 alter table orders add column if not exists shopee_status text;
 alter table orders add column if not exists procurement_eligible boolean not null default false;
 alter table orders add column if not exists shopee_sync_at timestamptz;
+
+create table if not exists procurement_order_snapshots (
+	scope text primary key,
+	orders jsonb not null,
+	checked_at timestamptz not null
+);

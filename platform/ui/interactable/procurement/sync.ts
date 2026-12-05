@@ -1,22 +1,18 @@
-import type { Monitor, Quantities, SkuDemand } from "../../../web/procurement.ts";
+import type { PendingOrder } from "../../../web/procurement.ts";
 
-export function preserveMonitor(previous: Monitor | null, current: Monitor): Monitor {
-	if (!Array.isArray(current?.orders)) throw new Error(current?.error || "采购数据缺少订单列表，请重新读取");
-	if (previous?.purchases && current.purchases && previous.purchases.account !== current.purchases.account) return current;
-	return current.error && previous
-		? { ...current, orders: previous.orders, demand: previous.demand, checkedAt: previous.checkedAt ?? current.checkedAt }
-		: current;
-}
+type Demand = Pick<PendingOrder["lines"][number], "name" | "spec" | "image" | "qty"> & { key: string; orders: Map<string, number> };
 
-export function selectedDemand(rows: SkuDemand[], selected: Set<string>): SkuDemand[] {
-	if (!selected.size) return rows;
-	return rows.flatMap((row) => {
-		const orders = row.orders.filter((order) => selected.has(order.sn));
-		if (!orders.length) return [];
-		const totals: Quantities = { qty: 0, paidQty: 0, unpaidQty: 0, buyQty: 0, reviewQty: 0 };
-		for (const order of orders) {
-			for (const key of ["qty", "paidQty", "unpaidQty", "buyQty", "reviewQty"] as const) totals[key] += order[key];
+export function summarizeOrders(orders: PendingOrder[]): Demand[] {
+	const grouped = new Map<string, Demand>();
+	for (const order of orders) {
+		for (const { itemId, modelId, name, spec, image, qty } of order.lines) {
+			const key = JSON.stringify([order.shop, itemId, modelId]);
+			const row = grouped.get(key) ?? { key, name, spec, image, qty: 0, orders: new Map() };
+			row.image ??= image;
+			row.qty += qty;
+			row.orders.set(order.sn, (row.orders.get(order.sn) ?? 0) + qty);
+			grouped.set(key, row);
 		}
-		return [{ ...row, ...totals, orders }];
-	});
+	}
+	return [...grouped.values()];
 }

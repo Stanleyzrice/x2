@@ -5,7 +5,7 @@ import { api, type BrowserConnectionResult } from "./api.ts";
 import { Button } from "./components/ui/button";
 
 type Props = {
-	site?: "1688" | "shopee";
+	site?: keyof typeof sites;
 	expectedAccount?: string;
 	verificationRequired?: boolean;
 	disabled?: boolean;
@@ -20,6 +20,13 @@ const sites = {
 		button: "授权当前浏览器店铺",
 		login: "打开 Shopee（虾皮）登录",
 		loginUrl: "https://seller.shopee.tw/",
+	},
+	chanboss: {
+		name: "Chanboss",
+		identity: "账号",
+		button: "授权连接当前浏览器",
+		login: "打开 Chanboss 登录",
+		loginUrl: "https://c.chanboss.com/order/orderList",
 	},
 };
 

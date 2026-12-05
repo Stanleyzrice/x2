@@ -6,13 +6,12 @@ import type { BrowserConnectionInput, BrowserConnectionResult } from "../web/bro
 import type { HermesRequest, HermesRun } from "../web/hermes.ts";
 import type { Conversation, ConversationSummary, HistoryImport } from "../web/hermes-history.ts";
 import type { Item, Page, PageSummary } from "../web/pages.ts";
-import type { Monitor } from "../web/procurement.ts";
+import type { PendingOrders } from "../web/procurement.ts";
 import type { SetupState, XiangjiInput } from "../web/setup.ts";
 import type { Grid, Key, Meta, Pic, Shown as Row } from "../web/tables.ts";
 import type { HermesTurn } from "./hermes-schema.ts";
 import type { SourceDetail, SourceList } from "./interactable/catalog/source-types.ts";
 import type { CatalogResult } from "./interactable/catalog/types.ts";
-import { preserveMonitor } from "./interactable/procurement/sync.ts";
 import type { Data as ReimbursementData } from "./interactable/reimbursement/types.ts";
 import { errorOf } from "./lib/state.ts";
 import { readCache } from "./read-cache.ts";
@@ -119,11 +118,11 @@ export const api = {
 		sourceCache.invalidate(prefix);
 		sourceDetailCache.invalidate(prefix);
 	},
-	readProcurement: async (item: string, dateRange: { from: string; to: string }, refresh: boolean) =>
-		preserveMonitor(
-			null,
-			await call<Monitor>("POST", "/api/page/act", { item, action: refresh ? "sync" : "monitor", input: { dateRange, ...(refresh ? { force: true } : {}) } }),
-		),
+	readProcurement: async (item: string, dateRange: { from: string; to: string }, account: string) => {
+		const data = await call<PendingOrders>("POST", "/api/page/act", { item, action: "sync", input: { dateRange, account } });
+		if (!Array.isArray(data?.orders)) throw new Error(data?.error || "采购数据缺少订单列表，请重新读取");
+		return data;
+	},
 	reimbursementRecords: (item: string, input: ReimbursementQuery, force = false) =>
 		reimbursementCache.read(reimbursementKey(item, input), () => call<ReimbursementData>("POST", "/api/page/act", { item, action: "list", input }), force),
 	peekReimbursementRecords: (item: string, input: ReimbursementQuery) => reimbursementCache.peek(reimbursementKey(item, input)),

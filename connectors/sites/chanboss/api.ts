@@ -133,7 +133,17 @@ export const pageOf = (data: unknown, path: string) => reply(listOf(z.looseObjec
 export const ordersOf = (data: unknown) => reply(listOf(order), data, "chanboss /order/list_order");
 
 /** 订单（两家店的 Shopee 订单在 chanboss 的进度）的一页，按下单时间（秒）筛；给了 Shopee 订单号（最多 100 个）只读这几张 */
-export async function orders(from: number, to: number, pageIndex = 1, orderSns: OrderSn[] = [], pageSize = 50) {
+export async function orders(
+	from: number,
+	to: number,
+	pageIndex = 1,
+	orderSns: OrderSn[] = [],
+	pageSize = 50,
+	filters: { status?: "paid"; expectedAccount?: string } = {},
+) {
+	const sellerId = await me();
+	if (filters.expectedAccount !== undefined && (!Number.isSafeInteger(sellerId) || sellerId < 1 || String(sellerId) !== filters.expectedAccount))
+		throw new NeedsHuman("Chanboss 当前账号与已授权账号不一致，请重新授权");
 	return ordersOf(
 		await api("/order/list_order", z.unknown(), {
 			body: {
@@ -153,7 +163,7 @@ export async function orders(from: number, to: number, pageIndex = 1, orderSns: 
 				is_sn_like: false,
 				__keyword_type: "sns_key_1",
 				nodis_platform_status: "",
-				order_status: "",
+				order_status: filters.status ?? "",
 				rack_area_id: "",
 				warn_filter_type: null,
 				expire_hour: 24,
@@ -161,7 +171,7 @@ export async function orders(from: number, to: number, pageIndex = 1, orderSns: 
 				is_group: false,
 				sns: orderSns,
 				check_miss: false,
-				seller_id: await me(),
+				seller_id: sellerId,
 			},
 		}),
 	);
