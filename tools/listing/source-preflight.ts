@@ -1,15 +1,14 @@
-import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import { offerIdOf } from "../../connectors/sites/1688/api.ts";
 import type { Sql } from "../../platform/db/index.ts";
 import { Usage } from "../../platform/errors.ts";
 import { parseJson, str, strs } from "../../platform/tool.ts";
 import { freightOf, num, type Settings, settingsOf, specsAndPrices, usableWeights } from "./pricing.ts";
-import { calculatePricing, pricingTemplateFromPolicy } from "./pricing-calculator.ts";
+import { calculatePricing, currentPricingTemplate } from "./pricing-calculator.ts";
 import { purchaseLimitOf } from "./purchase-limit.ts";
 import type { ListingRow, ShopSettingsRow } from "./row.ts";
 import { SourceId, sourceOffer, sourceProductSchema } from "./source-data.ts";
-import { loadSourcePolicy, type SourcePolicy, sourceSkuLimitProblem, sourceSupplyProblems } from "./source-policy.ts";
+import { type SourcePolicy, sourceConstraints, sourceSkuLimitProblem, sourceSupplyProblems } from "./source-policy.ts";
 import type { TemplateParams } from "./template-pricing.ts";
 import { limitProblems, specsOf } from "./variants.ts";
 
@@ -155,9 +154,7 @@ export function checkSourcePreflight(
 
 export async function sourcePreflight(sql: Sql, p: z.output<typeof sourcePreflightParams>) {
 	const started = performance.now();
-	const policyFile = new URL("../../skills/listing/references/pricing.md", import.meta.url);
-	const [policy, pricing] = await Promise.all([loadSourcePolicy(), readFile(policyFile, "utf8")]);
-	const template = pricingTemplateFromPolicy(pricing);
+	const template = currentPricingTemplate;
 	const ids = [...new Set(p.sourceIds ?? [])];
 	const links = [...new Set(p.links ?? [])];
 	const items = await sql.begin("isolation level repeatable read read only", async (tx) => {
@@ -185,7 +182,7 @@ export async function sourcePreflight(sql: Sql, p: z.output<typeof sourcePreflig
 		return batch.map(({ source, sourceId, offerId }) => {
 			const draft = source ? own.get(source.offerId) : undefined;
 			const result: Result = source
-				? checkSourcePreflight(source, draft, other.get(source.offerId), settings, policy, template, p.sellerDiscountTwd ?? null)
+				? checkSourcePreflight(source, draft, other.get(source.offerId), settings, sourceConstraints, template, p.sellerDiscountTwd ?? null)
 				: { status: "needs-input", issues: [{ area: "source", message: "没有已保存的采集快照，请先采集对应1688货源" }] };
 			return {
 				sourceId: source?.id ?? sourceId,

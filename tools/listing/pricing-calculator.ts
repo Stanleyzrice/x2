@@ -1,7 +1,4 @@
-// 定价工作区只试算：规则参数从现有说明读取，显式成本与优惠交给既有核价函数，不存店铺设置或商品。
-import { readFile } from "node:fs/promises";
 import { z } from "zod";
-import { Usage } from "../../platform/errors.ts";
 import { get, parseJson, str } from "../../platform/tool.ts";
 import { orderPrice } from "./order-pricing.ts";
 import { roundUpNine, type TemplateParams, templateParams, templateUnitPrice } from "./template-pricing.ts";
@@ -20,16 +17,9 @@ export const calculatorInput = z.object({
 });
 export type CalculatorInput = z.output<typeof calculatorInput>;
 
-export function pricingTemplateFromPolicy(markdown: string): TemplateParams {
-	const section = markdown.match(/^## 参数与口径\s*\n([\s\S]*?)(?=^## |$(?![\s\S]))/m)?.[1];
-	const json = section?.match(/```json\s*\n([\s\S]*?)\n```/)?.[1];
-	try {
-		if (json) return templateParams.parse(JSON.parse(json));
-	} catch {
-		throw new Usage("定价模板参数无效，请修复现有定价规则的参数与口径段");
-	}
-	throw new Usage("缺少定价模板参数，请修复现有定价规则的参数与口径段");
-}
+export const currentPricingTemplate = Object.freeze(
+	templateParams.parse({ fx: 4.8, feeRate: 0.16, freightPerKgRmb: 10, labelFeeRmb: 1.5, minMargin: 0.2, maxMargin: 0.3 } satisfies TemplateParams),
+);
 
 export function calculatePricing(input: CalculatorInput) {
 	const { template, costRmb, weightKg, freightRmb, units, sellerDiscountTwd } = input;
@@ -101,13 +91,12 @@ export function calculatePricing(input: CalculatorInput) {
 	};
 }
 
-const policyPath = "skills/listing/references/pricing.md";
 export const pricingCalculatorTools = {
 	"calculator-settings": get("读取现行定价规则的模板输入，不改店铺配置", z.object({ shop: str("用于展示的店铺") }), async ({ shop }) => ({
 		shop,
-		template: pricingTemplateFromPolicy(await readFile(new URL("../../skills/listing/references/pricing.md", import.meta.url), "utf8")),
+		template: currentPricingTemplate,
 		source: "policy" as const,
-		policyPath,
+		policyPath: "tools/listing/pricing-calculator.ts",
 	})),
 	"calculator-preview": get("按显式输入试算单件建议售价和整单人民币利润，不改设置或商品", calculatorInput, async (input) => calculatePricing(input)),
 };

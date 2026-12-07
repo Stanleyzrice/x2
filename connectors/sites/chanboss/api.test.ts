@@ -1,4 +1,3 @@
-// chanboss 的回包解析：拿 fixtures 里的样本（照代码和 NOTES.md 写的）跑解析；订单只认用到的格，别的列表原样回
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";

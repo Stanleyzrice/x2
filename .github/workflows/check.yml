@@ -3,6 +3,20 @@ on: [push, pull_request]
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: x2
+          POSTGRES_PASSWORD: fixture
+          POSTGRES_DB: x2
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U x2 -d x2"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 15
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -12,3 +26,6 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm verify
+      - run: pnpm test:integration
+        env:
+          X2_DATABASE_URL: postgresql://x2:fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/x2

@@ -1,0 +1,9 @@
+#!/bin/sh
+exec node --input-type=module - "$1" <<'JS'
+import { readFileSync } from "node:fs";
+const subject = readFileSync(process.argv[2], "utf8").split(/\r?\n/, 1)[0];
+if (!/^[a-z]+\([a-z0-9][a-z0-9._/-]*\): .*\p{Script=Han}/u.test(subject)) {
+	console.error("提交标题格式：type(scope): 中文说明");
+	process.exitCode = 1;
+}
+JS

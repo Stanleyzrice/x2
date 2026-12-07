@@ -81,7 +81,7 @@ const config = (): SelectionRunConfig => ({
 		name: "竞品对标",
 		description: "研究",
 		steps: [],
-		policyPath: "skills/selection/references/workbench.md",
+		policyPath: "tools/selection/workbench-policy.ts",
 		instructions: "只分析事实",
 	},
 	limit: 1,
@@ -759,16 +759,23 @@ test("后续筛选批次连续超时保留前批真实备选，错误写清轮�
 	assert.equal(f.calls.filter((call) => call.tool === "listing.collect-source").length, 1);
 });
 
-test("普通模型错误不重试；取消与超时同时发生时优先取消且不重试", async () => {
-	const failed = fixture();
-	let failedAsks = 0;
-	failed.services.ask = async () => {
-		failedAsks++;
-		throw new Error("结构化请求参数无效");
-	};
-	const error = await createSelectionRunner(memoryStore(), failed.services).start(config(), "non-timeout");
-	assert.equal(error.status, "failed");
-	assert.equal(failedAsks, 1);
+test("普通模型错误或旧进程未确认停止时不启动第二次请求", async () => {
+	for (const failure of [new Error("结构化请求参数无效"), Object.assign(new Error("旧进程未确认停止"), { code: "CODEX_PROCESS_STOP_FAILED" })]) {
+		const failed = fixture();
+		let failedAsks = 0;
+		failed.services.ask = async () => {
+			failedAsks++;
+			throw failure;
+		};
+		const run = await createSelectionRunner(memoryStore(), failed.services).start(config(), "non-timeout");
+		assert.equal(run.status, "failed");
+		assert.ok(run.error?.includes(failure.message));
+		assert.equal(failedAsks, 1);
+		assert.ok(!failed.calls.some((call) => call.tool === "1688.search"));
+	}
+});
+
+test("取消与超时同时发生时优先取消且不重试", async () => {
 	const cancelled = fixture(),
 		store = memoryStore();
 	let enter: () => void = () => {},

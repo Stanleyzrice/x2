@@ -1,7 +1,8 @@
 // 定价工作区复用既有核价函数，覆盖优惠、数量、缺失输入和当前规则读取。
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { calculatePricing, calculatorInput, pricingTemplateFromPolicy } from "./pricing-calculator.ts";
+import { runReadTool } from "../../platform/tool.ts";
+import { calculatePricing, calculatorInput, currentPricingTemplate, pricingCalculatorTools } from "./pricing-calculator.ts";
 
 const template = { fx: 4.8, feeRate: 0.16, freightPerKgRmb: 10, labelFeeRmb: 1.5, minMargin: 0.2, maxMargin: 0.3 };
 const input = (changes = {}) =>
@@ -81,11 +82,15 @@ test("目标无整数售价就保持空；不能沿用上次建议或强行尾9"
 	assert.equal(result.profitRmb, null);
 });
 
-test("模板参数从规则的参数段解析，坏规则或非法区间显式失败", () => {
-	const markdown = `# 定价\n\n## 参数与口径\n\n\u0060\u0060\u0060json\n${JSON.stringify(template)}\n\u0060\u0060\u0060\n\n## 其他\n`;
-	assert.deepEqual(pricingTemplateFromPolicy(markdown), template);
-	assert.throws(() => pricingTemplateFromPolicy(markdown.replace('"fx":4.8', '"fx":0')), /定价模板参数/);
-	assert.throws(() => pricingTemplateFromPolicy("# 没有参数"), /定价模板参数/);
+test("定价设置使用现行模板，试算拒绝非法参数", async () => {
+	assert.deepEqual(currentPricingTemplate, template);
+	assert.deepEqual(await runReadTool("calculator-settings", pricingCalculatorTools["calculator-settings"], { shop: "ni1206" }), {
+		shop: "ni1206",
+		template: currentPricingTemplate,
+		source: "policy",
+		policyPath: "tools/listing/pricing-calculator.ts",
+	});
+	assert.equal(calculatorInput.safeParse({ ...input(), template: { ...template, fx: 0 } }).success, false);
 	assert.equal(calculatorInput.safeParse({ ...input(), units: 0 }).success, false);
 	assert.equal(calculatorInput.safeParse({ ...input(), template: { ...template, maxMargin: 0.1 } }).success, false);
 });

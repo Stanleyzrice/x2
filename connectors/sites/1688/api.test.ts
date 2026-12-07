@@ -1,4 +1,3 @@
-// 1688 的回包解析：拿 fixtures 里的样本（同目录 NOTES.md「回包样本」说哪份是真的、哪份照代码写的）跑解析，看解析出来的样子；回包变了要说哪个接口、哪一格
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";

@@ -35,7 +35,7 @@ chat.workspaces = ["cheeroutdoor"].map((shop) => ({
 	title: "买家客服",
 	group: shop,
 	component: "chat",
-	props: { shop, policyPath: ".agents/skills/chat/SKILL.md", historyDays: 7 },
+	props: { shop, historyDays: 7 },
 	icon: "message",
 }));
 selection.workspaces = [

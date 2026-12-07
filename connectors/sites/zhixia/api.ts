@@ -1,4 +1,4 @@
-// 知虾（shopee.mobduos.com，Shopee 的第三方数据平台）。接口一览和各自的参数在同目录的 NOTES.md。
+// 知虾（shopee.mobduos.com，Shopee 的第三方数据平台）。
 // 请求要签名（x-risk-token 由页面现算），照请求重发会让令牌作废：用页面自己的 axios 发——webpack 模块 b775，
 // 注册一个模块拿到 require 再取它（模块 id 每次唯一：同名模块 webpack 不再执行工厂函数）。
 // 限流（lilto 2026-08-29 复盘：5 分钟 1150 次，令牌被作废）：两次请求隔 6～10 秒，每小时最多 200 次，都走 api()；

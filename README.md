@@ -58,16 +58,3 @@ uv sync --project artifacts/runtime/hermes-agent --locked --python 3.14 --extra 
 ```
 
 X2 会识别该目录的虚拟环境。日后启动运行 `node x2.ts web`，更新运行 `git pull --ff-only`、`pnpm install --frozen-lockfile`，然后重启 X2。
-
-## 流程入口
-
-- [策略选品](.agents/skills/selection/SKILL.md)、[上架](.agents/skills/listing/SKILL.md)、[图片翻译](.agents/skills/listing-images/SKILL.md)
-- [商品目录](.agents/skills/catalog/SKILL.md)、[客服](.agents/skills/chat/SKILL.md)、[采购](.agents/skills/procurement/SKILL.md)、[报账](.agents/skills/reimbursement/SKILL.md)
-
-运行 `node x2.ts --help` 查看命令，`node x2.ts status` 汇总待办，加 `--json` 取得结构化回执。退出码 3 表示需要人工处理，退出码 4 表示写入结果未决，沿原请求用 `node x2.ts verify` 读回。
-
-## 修改与提交
-
-`x2.ts` 装配应用，`platform/` 提供运行机制，`connectors/` 接入外部系统，`tools/` 维护业务。依赖边界、工具注册和网页确认由测试校验。
-
-提交钩子和 CI（持续集成）都运行 `pnpm verify`。[项目约定](AGENTS.md)说明授权边界。[验证技能](skills/verify/SKILL.md)说明对受影响行为的检查。提交按 `type(scope): 中文说明` 分组，例如 `fix(db): 修复断线后的连接清理`。密钥放入本机配置。

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -97,7 +97,7 @@ export async function runHermes(
 		};
 		await writeFile(join(directory, "config.yaml"), JSON.stringify(profile), { mode: 0o600 });
 		const receive = currentHermesOutput();
-		const instructions = await readFile(new URL("./AGENTS.md", import.meta.url), "utf8");
+		const instructions = "默认用 ELI5 的方式回答，用户要求时深入讲解。";
 		await writeFile(task, JSON.stringify({ prompt, history, stream: Boolean(receive), instructions }), { mode: 0o600 });
 		const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => systemEnv.has(key.toUpperCase())));
 		const runner = fileURLToPath(new URL("./run.py", import.meta.url));

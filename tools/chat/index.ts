@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import { chatModelConfig, suggest } from "../../connectors/services/chat-model/api.ts";
 import { db } from "../../platform/db/index.ts";
@@ -10,17 +9,17 @@ import { assertSuggestionContext, sendInput } from "./context.ts";
 import { pendingReplies } from "./pending.ts";
 import { listConversations, readDisplay } from "./read.ts";
 import { contextById, inboxSnapshot, saveContext, saveDraft, saveInbox, threadSnapshot, threadState } from "./store.ts";
-import { draftPrompt, replyRules } from "./talk.ts";
+import { draftPrompt, replyInstructions } from "./talk.ts";
 import { historyDays, rollingWindow } from "./window.ts";
 import { CHAT_WRITES, planSend, preview, type ReplyParams, replaySend, replyWrite } from "./writes.ts";
 
 const shop = str("店铺账号名或店铺id");
 const conversation = z.object({ shop, conversationId: str("选中的买家会话id") });
-const projectPolicy = ".agents/skills/chat/SKILL.md";
+const legacyPolicyPath = ".agents/skills/chat/SKILL.md";
 const suggestionInput = conversation.extend({
 	historyDays,
 	contextId: z.string().uuid().describe("messages 返回的会话上下文编号"),
-	policyPath: z.literal(projectPolicy).default(projectPolicy).describe("本项目的客服规则"),
+	policyPath: z.literal(legacyPolicyPath).default(legacyPolicyPath).describe("兼容旧版客服页面参数"),
 	model: hermesModel.optional().describe("客服建议使用的 DeepSeek 模型，省略时沿用 X2 设置"),
 });
 const contextInput = conversation
@@ -66,8 +65,7 @@ export const chat: Toolkit = {
 			const { context } = await readContext(p),
 				sql = await db();
 			assertSuggestionContext(context);
-			const instructions = replyRules(await readFile(new URL(`../../${p.policyPath}`, import.meta.url), "utf8"));
-			const result = await suggest(instructions, draftPrompt(p.shop, context.messages), config);
+			const result = await suggest(replyInstructions, draftPrompt(p.shop, context.messages), config);
 			const text = z.string().trim().min(1).max(2000).parse(result.text),
 				id = randomUUID();
 			await sql`insert into chat_suggestions (id, shop, shop_id, conversation_id, context_id, context_hash, latest_buyer_id, text, model) values (${id}, ${p.shop}, ${context.shopId}, ${p.conversationId}, ${context.id}, ${context.contextHash}, ${context.latestBuyerId}, ${text}, ${result.model})`;

@@ -704,7 +704,7 @@ export function buyerOrdersOf(data: unknown): { total: number; pages: number; ro
 					status: str(e.entryStatus),
 					statusLabel: str(e.entryStatusLabel),
 					received: Number(x?.receivedQuantity ?? 0),
-					// 售中退款在 refundId / refundStatus，售后（确认收货以后申请的）在 refundIdForAs / refundStatusForAs（2026-10-09 读页面的 JS、对真退款单核对过，见同目录的 NOTES.md）
+					// 售中退款在 refundId / refundStatus，售后（确认收货以后申请的）在 refundIdForAs / refundStatusForAs（2026-10-09 读页面的 JS、对真退款单核对过）
 					refund: x?.refundIdForAs
 						? { id: String(x.refundIdForAs), stage: "售后", status: str(x.refundStatusForAs) }
 						: x?.refundId

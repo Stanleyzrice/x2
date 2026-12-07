@@ -1,4 +1,3 @@
-// Shopee 卖家中心的回包解析：拿 fixtures 里的样本（照代码和 NOTES.md 写的）跑解析，看解析出来的样子；回包变了要说哪个接口、哪一格
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";

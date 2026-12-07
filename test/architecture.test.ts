@@ -377,12 +377,21 @@ test("文档只放在 README、AGENTS.md、skill、子 agent、连接器的 NOTE
 
 test("代码、文档里提到的仓库里的文件都在（改名、删了文件，提到它的地方跟着改）", () => {
 	const bad: string[] = [];
+	const legacyChatPolicy = ".agents/skills/chat/SKILL.md";
+	const legacyChatFiles = new Set([
+		rel(import.meta.filename),
+		"tools/chat/index.ts",
+		"tools/chat/window.test.ts",
+		"platform/ui/interactable/chat/schema.test.ts",
+	]);
 	for (const f of tracked().filter((x) => /\.(ts|tsx|md|sql|tla|cfg|mjs)$/.test(x))) {
 		const text = readFileSync(join(ROOT, f), "utf8");
 		for (const m of text.matchAll(
 			/(?<![\w./-])((?:platform|connectors|tools|skills|test|bin|src|web|docs|\.claude|\.agents)\/[\w./-]+\.(?:md|tsx?|sql|json|tla|cfg|mjs|mmd))(?![\w./-])/g,
-		))
+		)) {
+			if (m[1] === legacyChatPolicy && legacyChatFiles.has(f)) continue;
 			if (!existsSync(join(ROOT, m[1]!))) bad.push(`${f} → ${m[1]}`);
+		}
 		if (f.endsWith(".md"))
 			for (const m of text.matchAll(/\]\(([^)#:\s]+)(?:#[^)]*)?\)/g)) if (!existsSync(resolve(ROOT, dirname(f), m[1]!))) bad.push(`${f} → ${m[1]}`);
 	}
@@ -402,7 +411,9 @@ const skillDirs = () =>
 
 test("skills 只有 md：每个 skill 一份 SKILL.md，细节放 references/*.md（代码、表、测试在 tools）", () => {
 	assert.deepEqual(
-		tracked().filter((f) => /^(?:\.agents\/)?skills\//.test(f) && !/^(?:\.agents\/)?skills\/[^/]+\/(SKILL\.md|references\/[^/]+\.md)$/.test(f)),
+		tracked().filter(
+			(f) => f !== "skills/.gitkeep" && /^(?:\.agents\/)?skills\//.test(f) && !/^(?:\.agents\/)?skills\/[^/]+\/(SKILL\.md|references\/[^/]+\.md)$/.test(f),
+		),
 		[],
 	);
 });

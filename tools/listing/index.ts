@@ -103,8 +103,18 @@ export { imageLanguageBlock } from "./image-language.ts";
 
 export const collectSourceTool = collectionTools["collect-source"];
 export const pricingPreviewTool = pricingCalculatorTools["calculator-preview"];
+export { currentPricingTemplate } from "./pricing-calculator.ts";
 export { RemovedSource } from "./source-data.ts";
-export { parsePolicyJson, sourcePolicySchema, sourceSkuLimitProblem, sourceSupplyProblems, WORKBENCH_POLICY } from "./source-policy.ts";
+export {
+	assessmentPolicy,
+	selectionRestrictions,
+	sourceConstraints,
+	sourcePolicySchema,
+	sourceRulePath,
+	sourceSkuLimitProblem,
+	sourceSupplyProblems,
+} from "./source-policy.ts";
+export { type TemplateParams, templateParams } from "./template-pricing.ts";
 
 export const listing: Toolkit = {
 	name: "listing",
@@ -398,7 +408,7 @@ export const listing: Toolkit = {
 			},
 		),
 		estimate: get(
-			"按上架技能和已知证据保守填写缺失的重量或国内运费，依据不足时保留未知。保存后重新核价",
+			"按已知证据保守填写缺失的重量或国内运费，依据不足时保留未知。保存后重新核价",
 			z.object({
 				id,
 				weight: z.coerce.number().positive().finite().optional().describe("重量（kg）"),

@@ -88,7 +88,7 @@ export async function identity(): Promise<{ userId: number; account: string; acc
 
 const me = async () => (await identity()).userId;
 
-/** 一行订单：只写用到的格（NOTES.md「订单」那张表），别的原样留着；值不改（命令行回原样数据） */
+/** 一行订单：只写用到的格，别的原样留着；值不改（命令行回原样数据） */
 export const order = z.looseObject({
 	sn: OrderSn,
 	id: z.union([z.number(), z.string()]),
@@ -231,7 +231,7 @@ export type Forecast = {
 	lines: { platformModelId: string; modelId: string; count: number; trackNum: string }[];
 };
 
-/** 预报一张订单（/pack/add_report_new）。请求体照 chanboss 页面的 JS 拼（2026-10-09 读的：打拣货单时的「自动预报」和批量预报对话框，见同目录的 NOTES.md） */
+/** 预报一张订单（/pack/add_report_new）。请求体照 chanboss 页面的 JS 拼（2026-10-09 读的：打拣货单时的「自动预报」和批量预报对话框） */
 export async function forecast(f: Forecast): Promise<Write> {
 	claimSiteSubmission();
 	const b = await call("/pack/add_report_new", {

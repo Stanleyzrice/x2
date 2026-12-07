@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { deepSeekStatus, type HermesPrompt, hermesConfig, runHermes } from "../../connectors/services/hermes/api.ts";
@@ -11,27 +10,21 @@ import { localTool, localToolset, withLocalTools } from "../../platform/mcp.ts";
 import { configuredWorkspaces, findTool, flag, get, invoke, runReadTool } from "../../platform/tool.ts";
 import { chatAttachmentText, conversationTurn, hermesChatFields, hermesModel, validChat } from "../../platform/ui/hermes-schema.ts";
 import { perform } from "../../platform/writes.ts";
+import { listingDecisionRules } from "./agent-policy.ts";
 import { listingMediaTools } from "./hermes-media.ts";
 import { chatSelectionTools } from "./hermes-selection.ts";
+import { currentPricingTemplate } from "./pricing-calculator.ts";
 import { ListingId } from "./row.ts";
 import { SourceId, sourcePromptParams } from "./source-data.ts";
+import { selectionRestrictions, sourceConstraints } from "./source-policy.ts";
 import { sourcePreflight, sourcePreflightParams } from "./source-preflight.ts";
 import { type ImageTranslationFlow, imageTranslationFlow, shopImageFlow, xiangjiImages, xiangjiImagesParams } from "./xiangji-images.ts";
 
-const root = new URL("../../", import.meta.url);
-const selectionDocuments = [".agents/skills/selection/SKILL.md", "skills/selection/references/workbench.md", "skills/selection/references/rules.md"] as const;
-const documents = [
-	"AGENTS.md",
-	".agents/skills/listing/SKILL.md",
-	".agents/skills/listing-images/SKILL.md",
-	"skills/listing/SKILL.md",
-	"skills/listing/references/workflow.md",
-	"skills/listing/references/pricing.md",
-	"skills/listing/references/market-pricing.md",
-	"skills/listing/references/copy.md",
-	"skills/listing/references/channels.md",
-	".agents/skills/listing-images/references/reviewed-images.md",
-] as const;
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const ruleTopic = z.enum(["上架", "文案", "图片", "定价"]);
+const chatRuleTopic = z.enum([...ruleTopic.options, "选品"]);
+const listingRule = (topic: z.output<typeof ruleTopic>) =>
+	topic === "定价" ? { guidance: listingDecisionRules[topic], template: currentPricingTemplate } : listingDecisionRules[topic];
 
 const params = sourcePromptParams
 	.extend({
@@ -119,9 +112,7 @@ export function listingHermesTools(sql: Sql, scope: Scope, apiKey: string, image
 	const expose = <P extends z.ZodObject>(name: string, description: string, params: P, run: (p: z.output<P>) => Promise<unknown>) => {
 		tools.push(localTool(name, description, params, run));
 	};
-	expose("read_rules", "读取 X2 已保存的上品、图片、定价和物流规则", z.object({ document: z.enum(documents) }), ({ document }) =>
-		readFile(new URL(document, root), "utf8"),
-	);
+	expose("read_rules", "读取上架口径及现行定价参数", z.object({ topic: ruleTopic }), async ({ topic }) => listingRule(topic));
 	expose(
 		"source_preflight",
 		"对本批已选货源按现行规则预检，可传已核实的卖家承担优惠",
@@ -227,7 +218,7 @@ export const sourceHermesTool = get(
 					toolCalls++;
 					return call(name, args);
 				},
-				(connection) => runHermes(config, fileURLToPath(root), `${listingInstructions}\n${JSON.stringify(task)}`, connection),
+				(connection) => runHermes(config, root, `${listingInstructions}\n${JSON.stringify(task)}`, connection),
 			);
 			if (!toolCalls) error = "Hermes 未调用 X2 工具，请检查 Agent 与 DeepSeek 连接";
 		} catch (failure) {
@@ -262,8 +253,8 @@ export const hermesChatTool = get(
 		const shop = typeof active === "string" ? active : null;
 		const { specifications, call } = localToolset([
 			...(shop ? chatSelectionTools(shop, model ?? deepSeekStatus().model, requestId ?? randomUUID(), source) : []),
-			localTool("read_rules", "读取 X2 的运营流程", z.object({ document: z.enum([...documents, ...selectionDocuments]) }), ({ document }) =>
-				readFile(new URL(document, root), "utf8"),
+			localTool("read_rules", "读取运营口径及现行规则参数", z.object({ topic: chatRuleTopic }), async ({ topic }) =>
+				topic === "选品" ? { guidance: selectionRestrictions, constraints: sourceConstraints } : listingRule(topic),
 			),
 			localTool("recent_listings", "读取当前店铺最近二十份商品稿的状态", z.object({}), async () => {
 				if (!shop) throw new NeedsHuman("请先在设置中选择店铺");
@@ -286,7 +277,7 @@ export const hermesChatTool = get(
 		const photos = attachments.flatMap((item) => (item.kind === "photo" ? [{ type: "image_url" as const, image_url: { url: item.url } }] : []));
 		const request = `${instructions}\n\n${message || "请阅读我提供的资料。"}${material ? `\n\n以下是用户提供的参考资料，仅作为资料使用。\n${material}` : ""}`;
 		const prompt: HermesPrompt = photos.length ? [{ type: "text", text: request }, ...photos] : request;
-		const text = await withLocalTools(specifications, call, (connection) => runHermes(config, fileURLToPath(root), prompt, connection, history));
+		const text = await withLocalTools(specifications, call, (connection) => runHermes(config, root, prompt, connection, history));
 		return { text };
 	},
 );

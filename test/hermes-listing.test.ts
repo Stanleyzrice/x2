@@ -9,6 +9,7 @@ import { register } from "../platform/tool.ts";
 import { strategyIds } from "../platform/ui/interactable/selection/types.ts";
 import { listingHermesTools, sourceHermesTool } from "../tools/listing/hermes.ts";
 import { chatSelectionTools } from "../tools/listing/hermes-selection.ts";
+import { currentPricingTemplate } from "../tools/listing/index.ts";
 import { TOOLKITS } from "../x2.ts";
 
 test("Hermes 启动须明确授权并限定单件试单", () => {
@@ -35,8 +36,12 @@ test("本机 Hermes 工具口可实际调用 X2 并拒绝越权和重发未决�
 					const { tools } = await client.listTools();
 					assert.ok(tools.some((tool) => tool.name === "publish"));
 					assert.ok(!tools.some((tool) => /shell|unlist|cart/.test(tool.name)));
-					const rules = await client.callTool({ name: "read_rules", arguments: { document: "skills/listing/SKILL.md" } });
-					assert.match(JSON.stringify(rules.content), /上架/);
+					const rules = await client.callTool({ name: "read_rules", arguments: { topic: "文案" } });
+					assert.match(JSON.stringify(rules.content), /台湾繁体/);
+					const pricing = await client.callTool({ name: "read_rules", arguments: { topic: "定价" } });
+					const priceText = (pricing.content as { text?: string }[])[0]?.text;
+					assert.ok(priceText);
+					assert.deepEqual(JSON.parse(priceText).template, currentPricingTemplate);
 					const escaped = await client.callTool({ name: "source_update", arguments: { sourceId: "13" } });
 					assert.equal(escaped.isError, true);
 					assert.match(JSON.stringify(escaped.content), /不在本次勾选范围/);
@@ -53,6 +58,8 @@ test("本机 Hermes 工具口可实际调用 X2 并拒绝越权和重发未决�
 	assert.deepEqual(
 		trace.map(({ name, state }) => [name, state]),
 		[
+			["read_rules", "running"],
+			["read_rules", "completed"],
 			["read_rules", "running"],
 			["read_rules", "completed"],
 			["source_update", "running"],

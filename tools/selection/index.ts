@@ -1,4 +1,3 @@
-// 选品记录：保存实验状态、方法文档引用、版本与历史；现行规则正文在 skills，历史数据库不作为规则维护入口。
 import { z } from "zod";
 import { codexStatus } from "../../connectors/services/codex/index.ts";
 import { deepSeekStatus } from "../../connectors/services/hermes/index.ts";
@@ -7,11 +6,13 @@ import { Usage } from "../../platform/errors.ts";
 import { flag, get, str, type Toolkit } from "../../platform/tool.ts";
 import { hermesModel } from "../../platform/ui/hermes-schema.ts";
 import { defaultSelectionLimit } from "../../platform/ui/interactable/selection/types.ts";
+import { sourceRulePath } from "../listing/index.ts";
 import { loadRunConfig, loadSelectionPolicy, loadStrategyDefinitions, saveWorkflow, selectionStrategyId, workflowStepsSchema } from "./definitions.ts";
 import { priceBand, priceBandCategories, priceBandWords } from "./price-band.ts";
 import { deleteRun, type RunDetail } from "./run-store.ts";
 import { cancelRun, getRun, listRuns, startRun, timeSeriesSummaryTool } from "./runs.ts";
 import { SELECTION_TABLES } from "./tables.ts";
+import { workbenchPolicyPath } from "./workbench-policy.ts";
 
 const when = (t: string | Date) => new Date(t).toLocaleString("sv-SE", { hour12: false }).slice(0, 16);
 const STATUS = ["试验中", "使用中", "已停用"] as const;
@@ -34,8 +35,10 @@ export function strategyDiff(
 	return { before, after };
 }
 const text = z.string().trim().min(1);
-const skillRef = text.regex(/^skills\/[\w-]+\/(?:SKILL\.md|references\/[\w.-]+\.md)(?:#[\w-]+)?$/, "方法只保存 skills 下的 Markdown 文件引用");
-const RULE_SOURCE = "skills/selection/references/rules.md";
+const skillRef = text.refine(
+	(path) => path === workbenchPolicyPath || path === sourceRulePath || /^skills\/[\w-]+\/(?:SKILL\.md|references\/[\w.-]+\.md)(?:#[\w-]+)?$/.test(path),
+	"只接受当前执行规则或历史技能文件引用",
+);
 const runReceipt = (run: RunDetail) => (run.deleted ? { id: run.id, shop: run.shop, deleted: true as const } : run);
 
 const changeLines = (before: Record<string, unknown> | null, after: Record<string, unknown>) =>
@@ -61,7 +64,7 @@ export const selection: Toolkit = {
 			const strategies = definitions.filter((definition) => !saved.some((row) => row.name === definition.name && row.status === "已停用"));
 			const runs = await listRuns(sql, shop);
 			if (source === "web") return { shop, strategies: strategies.map(({ id, name }) => ({ id, name })), agent: deepSeekStatus(), runs };
-			const { methodology } = await loadSelectionPolicy();
+			const { methodology } = loadSelectionPolicy();
 			return { shop, strategies, methodology, agent: await codexStatus(), runs };
 		}),
 		"workflow-save": get(
@@ -70,7 +73,7 @@ export const selection: Toolkit = {
 			async (input) => ({ strategy: await saveWorkflow(await db(), input) }),
 		),
 		"workflow-reset": get(
-			"恢复项目技能中的默认研究步骤，不更改已启动的研究",
+			"恢复工作台的默认研究步骤，不更改已启动的研究",
 			z.strictObject({ shop: str("目标店铺"), strategyId: selectionStrategyId }),
 			async (input) => ({ strategy: await saveWorkflow(await db(), input) }),
 		),
@@ -122,7 +125,7 @@ export const selection: Toolkit = {
 					if (added)
 						await tx`insert into strategy_changes (strategy, version, after, why)
 						values (${config.strategy.name}, 1, ${tx.json({ status: "试验中", bet: config.strategy.description, how: config.strategy.policyPath })},
-						'用户从策略工作台启动研究，按当前项目技能执行')`;
+						'用户从策略工作台启动研究，按当前工作台规则执行')`;
 				});
 				// 网页由服务继续执行，命令行等到结束再关闭数据库。
 				return runReceipt(await startRun(sql, config, requestId, source === "web"));
@@ -257,13 +260,13 @@ export const selection: Toolkit = {
 			},
 		),
 		"rule-add": get("旧接口：现行规则在 skills 中编辑，不再写入数据库", z.object({ rule: text.describe("规矩"), why: text.describe("为什么") }), async () => {
-			throw new Usage(`现行规则只在 ${RULE_SOURCE} 中维护`);
+			throw new Usage(`现行规则只在 ${sourceRulePath} 中维护`);
 		}),
 		"rule-retire": get(
 			"旧接口：数据库规则为历史记录，现行规则在 skills 中编辑",
 			z.object({ id: z.string().regex(/^\d+$/).describe("规矩编号（x2 selection rule-list）"), why: text.describe("为什么停用") }),
 			async () => {
-				throw new Usage(`历史记录不再改写；现行规则只在 ${RULE_SOURCE} 中维护`);
+				throw new Usage(`历史记录不再改写；现行规则只在 ${sourceRulePath} 中维护`);
 			},
 		),
 		"rule-list": get(
@@ -273,7 +276,7 @@ export const selection: Toolkit = {
 				const history = p.all
 					? await (await db())<Rule[]>`select id::text, rule, why, started_at, ended_at, retire_why from selection_rules order by selection_rules.id`
 					: [];
-				return { source: RULE_SOURCE, history };
+				return { source: sourceRulePath, history };
 			},
 			{ text: (r) => [`规则入口：${r.source}`, ...r.history.map(ruleLine)].join("\n") },
 		),

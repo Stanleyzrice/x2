@@ -1,10 +1,10 @@
-// 选品可追溯：记录策略版本，以及 skills 规则文件的位置与摘要；历史快照兼容旧规则编号，不复制新的规则正文。
-
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { offerIdOf } from "../../connectors/sites/1688/api.ts";
 import type { Json, Sql } from "../../platform/db/index.ts";
 import { Usage } from "../../platform/errors.ts";
+import { assessmentPolicy, selectionRestrictions, sourceConstraints, sourceRulePath } from "./source-policy.ts";
+
+const ruleDigest = createHash("sha256").update(JSON.stringify({ sourceConstraints, selectionRestrictions, assessmentPolicy })).digest("hex");
 
 export type PickSnapshot = {
 	at: string;
@@ -16,14 +16,12 @@ export type PickSnapshot = {
 
 export async function pickSnapshot(sql: Sql, strategy: string, backfilled = false): Promise<PickSnapshot> {
 	const [s] = await sql`select name, version, bet, how, status from strategies where name = ${strategy}`;
-	const path = "skills/selection/references/rules.md";
-	const content = await readFile(new URL(`../../${path}`, import.meta.url), "utf8");
 	return {
 		at: new Date().toISOString(),
 		backfilled,
 		strategy: s ? { name: s.name, version: s.version, bet: s.bet, how: s.how, status: s.status } : { name: strategy, missing: true },
 		rules: [],
-		ruleSource: { path, sha256: createHash("sha256").update(content).digest("hex") },
+		ruleSource: { path: sourceRulePath, sha256: ruleDigest },
 	};
 }
 
@@ -47,7 +45,7 @@ export async function addListings(
 ): Promise<{ added: Added[]; snapshot: PickSnapshot }> {
 	const strategy = a.strategy ?? "人选";
 	const [st] = await sql`select name from strategies where name = ${strategy}`;
-	if (!st) throw new Usage(`没有策略「${strategy}」：参见 skills/selection/SKILL.md`);
+	if (!st) throw new Usage(`没有策略「${strategy}」：用 selection strategy-list 查看`);
 	const [s] = await sql`select shop from shop_settings where shop = ${a.shop}`;
 	if (!s) throw new Usage(`没有「${a.shop}」这家店（店铺设置里有的：${(await sql`select shop from shop_settings`).map((r) => r.shop).join("、")}）`);
 	const offerIds = a.links.map((link) => {
